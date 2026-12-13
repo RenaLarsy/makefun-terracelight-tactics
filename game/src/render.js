@@ -1,6 +1,6 @@
 // Rendering: sunlit salt terraces, readable overlays, panels and unit silhouettes.
 import { COLS, ROWS, TERRAIN } from './data.js';
-import { terrainAt, enemyIntent, forecast, attackRange } from './engine.js';
+import { terrainAt, enemyIntent, forecast, attackRange, dangerTiles } from './engine.js';
 export const TILE = 64, BX = 24, BY = 138;
 export const BUTTONS = [
   { id:'end', x:824, y:612, w:196, h:44, label:'▶ END TURN  (E)' },
@@ -17,39 +17,165 @@ function drawTile(c, state, x, y, t) {
   const px = BX + x * TILE, py = BY + y * TILE, ch = state.map.rows[y][x], ter = TERRAIN[ch];
   c.fillStyle = ter.color; c.fillRect(px, py, TILE, TILE);
   c.strokeStyle = ter.edge; c.lineWidth = 1; c.strokeRect(px + .5, py + .5, TILE - 1, TILE - 1);
-  const seed = (x * 37 + y * 91) % 5;
+  const seed = (x * 37 + y * 91) % 5, seed2 = (x * 53 + y * 29) % 7;
+  if (ch === '.') { // salt pan: crystal glints, hairline cracks, a kite shadow now and then
+    c.fillStyle = '#ffffff90';
+    for (let i = 0; i < 3; i++) { const gx = px + 10 + ((seed * 13 + i * 19) % 44), gy = py + 12 + ((seed2 * 11 + i * 17) % 40);
+      c.beginPath(); c.moveTo(gx, gy - 4); c.lineTo(gx + 3, gy); c.lineTo(gx, gy + 4); c.lineTo(gx - 3, gy); c.closePath(); c.fill(); }
+    c.strokeStyle = '#d9bd7f'; c.lineWidth = 1; c.beginPath();
+    c.moveTo(px + 6 + seed * 4, py + 50); c.lineTo(px + 26 + seed2 * 3, py + 40); c.lineTo(px + 44, py + 52); c.stroke();
+    if (seed2 === 3) { c.fillStyle = '#b98a3e33'; c.beginPath(); // drifting kite shadow
+      c.moveTo(px + 32, py + 14); c.lineTo(px + 44, py + 30); c.lineTo(px + 32, py + 46); c.lineTo(px + 20, py + 30); c.closePath(); c.fill(); }
+  }
   if (ch === '~') { c.strokeStyle = '#b8f4f6'; c.lineWidth = 3; c.beginPath();
-    c.moveTo(px + 8, py + 22 + seed * 4); c.quadraticCurveTo(px + 32, py + 12 + seed * 4, px + 56, py + 22 + seed * 4); c.stroke(); }
+    c.moveTo(px + 8, py + 22 + seed * 4); c.quadraticCurveTo(px + 32, py + 12 + seed * 4, px + 56, py + 22 + seed * 4); c.stroke();
+    c.strokeStyle = '#ffffff77'; c.lineWidth = 2; c.beginPath();
+    c.moveTo(px + 12, py + 44 - seed * 3); c.quadraticCurveTo(px + 32, py + 36 - seed * 3, px + 52, py + 44 - seed * 3); c.stroke(); }
   if (ch === 'R') { c.strokeStyle = '#2f7d32'; c.lineWidth = 3;
-    for (let i = 0; i < 5; i++) { c.beginPath(); c.moveTo(px + 12 + i * 10, py + 54); c.lineTo(px + 16 + i * 10, py + 22 + (i % 3) * 6); c.stroke(); } }
-  if (ch === 'H' || ch === 'T') { c.fillStyle = '#ffffff55'; c.fillRect(px + 4, py + 4, TILE - 8, 7);
-    text(c, '▲'.repeat(ter.elev), px + TILE - 6, py + 12, 11, '#8a5a00', 'bold', 'right'); }
-  if (ch === '#') { c.fillStyle = '#cfc6b4'; c.fillRect(px + 6, py + 10, TILE - 12, TILE - 18);
-    c.strokeStyle = '#9b8f78'; c.strokeRect(px + 6, py + 10, TILE - 12, TILE - 18); }
-  if (ch === 'G') { c.fillStyle = '#0e7490'; rr(c, px + 10, py + 8, 44, 48, 8); c.fill();
-    text(c, '⚙', px + 32, py + 30, 26, '#cffafe', 'bold', 'center'); }
-  if (ch === 'C') { c.fillStyle = '#ff8fa3'; c.beginPath(); c.arc(px + 20, py + 44, 8, 0, 7); c.arc(px + 42, py + 38, 10, 0, 7); c.fill(); }
-  if (state.map.rescue && state.map.rescue[0] === x && state.map.rescue[1] === y && !state.rescued) {
-    c.fillStyle = '#fff3b0'; c.beginPath(); c.arc(px + 32, py + 32, 24, 0, 7); c.fill();
-    text(c, '★ NIA', px + 32, py + 32, 15, '#9a3412', 'bold', 'center');
+    for (let i = 0; i < 5; i++) { c.beginPath(); c.moveTo(px + 12 + i * 10, py + 54); c.lineTo(px + 16 + i * 10, py + 22 + (i % 3) * 6); c.stroke(); }
+    c.fillStyle = '#7c4a21'; for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(px + 17 + i * 20, py + 24 + (i % 2) * 7, 3, 0, 7); c.fill(); } }
+  if (ch === 'H' || ch === 'T') { // stepped terrace: two sunlit ledges + drop shadow
+    c.fillStyle = '#ffffff66'; c.fillRect(px + 3, py + 3, TILE - 6, 8);
+    c.fillStyle = '#c47f2a55'; c.fillRect(px + 3, py + TILE - 9, TILE - 6, 6);
+    c.strokeStyle = '#d9a44188'; c.lineWidth = 2; c.beginPath(); c.moveTo(px + 4, py + 24); c.lineTo(px + TILE - 4, py + 24); c.stroke();
+    text(c, '▲'.repeat(ter.elev), px + TILE - 6, py + 13, 11, '#8a5a00', 'bold', 'right'); }
+  if (ch === '#') { c.fillStyle = '#cfc6b4'; c.fillRect(px + 5, py + 8, TILE - 10, TILE - 14);
+    c.strokeStyle = '#9b8f78'; c.lineWidth = 2; c.strokeRect(px + 5, py + 8, TILE - 10, TILE - 14);
+    c.strokeStyle = '#b3a888'; c.lineWidth = 1; c.beginPath();
+    c.moveTo(px + 5, py + 26); c.lineTo(px + TILE - 5, py + 26); c.moveTo(px + 32, py + 8); c.lineTo(px + 32, py + 26);
+    c.moveTo(px + 20, py + 26); c.lineTo(px + 20, py + TILE - 6); c.moveTo(px + 44, py + 26); c.lineTo(px + 44, py + TILE - 6); c.stroke();
+    c.fillStyle = '#ffffff88'; c.fillRect(px + 5, py + 8, TILE - 10, 5); }
+  if (ch === 'G') drawGateTile(c, px, py, state, x, y);
+  if (ch === 'C') { c.fillStyle = '#ff8fa3'; c.beginPath(); c.arc(px + 20, py + 44, 8, 0, 7); c.arc(px + 42, py + 38, 10, 0, 7); c.fill();
+    c.strokeStyle = '#e0715a'; c.lineWidth = 3; c.beginPath();
+    c.moveTo(px + 46, py + 52); c.lineTo(px + 46, py + 34); c.moveTo(px + 46, py + 42); c.lineTo(px + 54, py + 34); c.stroke(); }
+  if (state.map.rescue && state.map.rescue[0] === x && state.map.rescue[1] === y && !state.rescued) drawNia(c, px, py, y);
+}
+// The Sluice Gate is the objective, so it reads as one: stone piers, a teal
+// sluice door with its wheel, water spilling under it, banner overhead.
+function drawGateTile(c, px, py, state, x, y) {
+  c.fillStyle = '#35c4c7'; c.fillRect(px, py + 44, TILE, 20); // spilling water
+  c.strokeStyle = '#e0fbff'; c.lineWidth = 2; c.beginPath();
+  c.moveTo(px + 6, py + 52); c.quadraticCurveTo(px + 32, py + 45, px + 58, py + 52); c.stroke();
+  c.fillStyle = '#8d99ae'; c.fillRect(px + 2, py + 6, 12, 50); c.fillRect(px + 50, py + 6, 12, 50); // piers
+  c.fillStyle = '#6b7a90'; c.fillRect(px + 2, py + 6, 12, 6); c.fillRect(px + 50, py + 6, 12, 6);
+  c.fillStyle = '#0e7490'; rr(c, px + 15, py + 10, 34, 42, 6); c.fill(); // sluice door
+  c.strokeStyle = '#cffafe'; c.lineWidth = 2; rr(c, px + 15, py + 10, 34, 42, 6); c.stroke();
+  c.strokeStyle = '#67e8f9'; c.lineWidth = 2; c.beginPath(); // door slats
+  for (let i = 1; i < 4; i++) { c.moveTo(px + 17, py + 10 + i * 10); c.lineTo(px + 47, py + 10 + i * 10); } c.stroke();
+  c.strokeStyle = '#ffe8a3'; c.lineWidth = 3; c.beginPath(); c.arc(px + 32, py + 28, 9, 0, 7); c.stroke(); // wheel
+  c.beginPath(); c.moveTo(px + 23, py + 28); c.lineTo(px + 41, py + 28); c.moveTo(px + 32, py + 19); c.lineTo(px + 32, py + 37); c.stroke();
+  // One banner spanning the whole gate, drawn from its leftmost tile.
+  if (state.map.rows[y][x - 1] !== 'G') {
+    let span = 1; while (state.map.rows[y][x + span] === 'G') span++;
+    const w = span * TILE;
+    c.fillStyle = '#17301f'; rr(c, px + 6, py - 15, w - 12, 17, 8); c.fill();
+    c.strokeStyle = '#7dd3d8'; c.lineWidth = 1.5; c.stroke();
+    text(c, '⚙ SLUICE GATE · ' + state.gateHp + '♥', px + w / 2, py - 6, 11.5, '#7dd3d8', 'bold', 'center');
   }
 }
-function drawSilhouette(c, u, cx, cy) {
-  c.fillStyle = u.color; c.strokeStyle = u.dark; c.lineWidth = 3;
-  const s = u.side === 'hero' ? 1 : 1.05;
+// Nia, the rescue target: a small warden with a star kite, ringed and tagged.
+function drawNia(c, px, py, tileY) {
+  c.strokeStyle = '#e63946'; c.lineWidth = 3; c.setLineDash([6, 5]);
+  c.beginPath(); c.arc(px + 32, py + 34, 25, 0, 7); c.stroke(); c.setLineDash([]);
+  c.fillStyle = '#fff3b0'; c.beginPath(); c.arc(px + 32, py + 34, 21, 0, 7); c.fill();
+  c.fillStyle = '#f4a261'; c.beginPath(); c.arc(px + 32, py + 30, 9, 0, 7); c.fill(); // head
+  c.fillStyle = '#2a9d8f'; c.beginPath(); // cloak
+  c.moveTo(px + 32, py + 36); c.lineTo(px + 43, py + 52); c.lineTo(px + 21, py + 52); c.closePath(); c.fill();
+  text(c, '★', px + 48, py + 16, 18, '#e63946', 'bold', 'center'); // her star kite
+  c.strokeStyle = '#9a3412'; c.lineWidth = 1; c.beginPath(); c.moveTo(px + 46, py + 22); c.lineTo(px + 36, py + 36); c.stroke();
+}
+// Drawn after the tile pass so the row below cannot paint over it.
+function drawNiaBanner(c, state) {
+  if (!state.map.rescue || state.rescued) return;
+  const [x, y] = state.map.rescue, px = BX + x * TILE, py = BY + y * TILE;
+  const by = y === 0 ? py + TILE + 2 : py - 15; // top-row banner hangs below
+  c.fillStyle = '#e63946'; rr(c, px - 6, by, 76, 17, 8); c.fill();
+  c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
+  text(c, '★ RESCUE NIA', px + 32, by + 9, 10.5, '#ffffff', 'bold', 'center');
+}
+// Every class has its own silhouette and role icon, white-outlined so friend
+// (warm, upright) and foe (slate, spiky/low) read at thumbnail size.
+function bodyPath(c, u, cx, cy) {
+  const s = u.side === 'hero' ? 1 : 1.08;
   c.beginPath();
-  if (u.id === 'tavo') { c.moveTo(cx, cy - 24*s); c.lineTo(cx + 18*s, cy + 2); c.lineTo(cx, cy + 22*s); c.lineTo(cx - 18*s, cy + 2); }
-  else if (u.id === 'sella') { c.moveTo(cx, cy - 25*s); c.quadraticCurveTo(cx + 20*s, cy + 4, cx + 13*s, cy + 18*s); c.quadraticCurveTo(cx, cy + 27*s, cx - 13*s, cy + 18*s); c.quadraticCurveTo(cx - 20*s, cy + 4, cx, cy - 25*s); }
-  else if (u.id === 'orin') { c.arc(cx, cy, 20*s, 0, 7); }
-  else if (u.id === 'paz') { c.rect(cx - 20*s, cy - 15*s, 40*s, 32*s); }
-  else if (u.side === 'enemy' && u.id === 'golem') { c.rect(cx - 22*s, cy - 24*s, 44*s, 46*s); }
-  else if (u.side === 'enemy') { c.moveTo(cx, cy - 24*s); c.lineTo(cx + 22*s, cy + 18*s); c.lineTo(cx - 22*s, cy + 18*s); }
+  if (u.id === 'mira') { c.moveTo(cx, cy - 22*s); c.lineTo(cx + 15*s, cy + 6); c.lineTo(cx + 19*s, cy + 21*s); c.lineTo(cx - 19*s, cy + 21*s); c.lineTo(cx - 15*s, cy + 6); }
+  else if (u.id === 'tavo') { c.moveTo(cx, cy - 26*s); c.lineTo(cx + 19*s, cy); c.lineTo(cx, cy + 24*s); c.lineTo(cx - 19*s, cy); }
+  else if (u.id === 'sella') { c.moveTo(cx, cy - 26*s); c.quadraticCurveTo(cx + 21*s, cy + 4, cx + 13*s, cy + 19*s); c.quadraticCurveTo(cx, cy + 28*s, cx - 13*s, cy + 19*s); c.quadraticCurveTo(cx - 21*s, cy + 4, cx, cy - 26*s); }
+  else if (u.id === 'orin') { c.arc(cx, cy, 21*s, 0, 7); }
+  else if (u.id === 'paz') { c.moveTo(cx - 20*s, cy - 14*s); c.lineTo(cx + 20*s, cy - 14*s); c.lineTo(cx + 16*s, cy + 20*s); c.lineTo(cx - 16*s, cy + 20*s); }
+  else if (u.id === 'crab') { c.ellipse(cx, cy + 6, 24*s, 15*s, 0, 0, 7); }
+  else if (u.id === 'eel') { c.moveTo(cx - 20*s, cy + 16*s); c.quadraticCurveTo(cx - 22*s, cy - 14*s, cx, cy - 8*s); c.quadraticCurveTo(cx + 22*s, cy - 2*s, cx + 18*s, cy - 22*s); c.quadraticCurveTo(cx + 26*s, cy + 8*s, cx + 6*s, cy + 14*s); c.quadraticCurveTo(cx - 8*s, cy + 22*s, cx - 20*s, cy + 16*s); }
+  else if (u.id === 'golem') { c.moveTo(cx - 23*s, cy - 20*s); c.lineTo(cx + 23*s, cy - 20*s); c.lineTo(cx + 19*s, cy + 22*s); c.lineTo(cx - 19*s, cy + 22*s); }
+  else if (u.id === 'spitter') { c.moveTo(cx - 8*s, cy - 24*s); c.quadraticCurveTo(cx + 22*s, cy - 16*s, cx + 18*s, cy + 8*s); c.quadraticCurveTo(cx + 14*s, cy + 22*s, cx - 10*s, cy + 20*s); c.quadraticCurveTo(cx - 24*s, cy, cx - 8*s, cy - 24*s); }
+  else if (u.id === 'heron') { c.moveTo(cx - 16*s, cy + 20*s); c.quadraticCurveTo(cx - 14*s, cy - 2*s, cx - 2*s, cy - 6*s); c.quadraticCurveTo(cx + 2*s, cy - 24*s, cx + 12*s, cy - 26*s); c.lineTo(cx + 26*s, cy - 20*s); c.lineTo(cx + 11*s, cy - 14*s); c.quadraticCurveTo(cx + 16*s, cy + 6*s, cx + 14*s, cy + 20*s); }
   else { c.moveTo(cx, cy - 25*s); c.lineTo(cx + 19*s, cy + 20*s); c.lineTo(cx - 19*s, cy + 20*s); }
-  c.closePath(); c.fill(); c.stroke();
-  if (u.id === 'mira') { c.strokeStyle = '#7c2d12'; c.lineWidth = 4; c.beginPath(); c.moveTo(cx + 8, cy + 18); c.lineTo(cx + 26, cy - 26); c.stroke(); }
-  if (u.id === 'tavo') { c.strokeStyle = '#7c2d12'; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, cy + 20); c.quadraticCurveTo(cx + 14, cy + 34, cx + 24, cy + 28); c.stroke(); }
-  if (u.id === 'orin') { c.fillStyle = '#fff7cc'; c.beginPath(); c.arc(cx, cy, 10, 0, 7); c.fill(); }
-  text(c, u.glyph.toUpperCase(), cx, cy + 1, 19, '#ffffff', 'bold', 'center');
+  c.closePath();
+}
+function drawSilhouette(c, u, cx, cy) {
+  bodyPath(c, u, cx, cy);
+  c.fillStyle = u.color; c.fill();
+  c.strokeStyle = '#ffffff'; c.lineWidth = 6; c.stroke(); // white halo lifts unit off overlays
+  c.strokeStyle = u.dark; c.lineWidth = 2.5; c.stroke();
+  c.lineCap = 'round';
+  if (u.id === 'mira') { // spear + pennant
+    c.strokeStyle = '#7c2d12'; c.lineWidth = 4; c.beginPath(); c.moveTo(cx + 6, cy + 20); c.lineTo(cx + 24, cy - 24); c.stroke();
+    c.fillStyle = '#e8e2d4'; c.beginPath(); c.moveTo(cx + 24, cy - 30); c.lineTo(cx + 29, cy - 19); c.lineTo(cx + 20, cy - 20); c.closePath(); c.fill();
+    c.fillStyle = '#ffd23f'; c.beginPath(); c.moveTo(cx + 21, cy - 18); c.lineTo(cx + 9, cy - 13); c.lineTo(cx + 19, cy - 9); c.closePath(); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx - 2, cy - 4, 6, 0, 7); c.fill();
+  } else if (u.id === 'tavo') { // kite spars + tail bows
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2.5; c.beginPath();
+    c.moveTo(cx, cy - 24); c.lineTo(cx, cy + 22); c.moveTo(cx - 17, cy); c.lineTo(cx + 17, cy); c.stroke();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx, cy, 5, 0, 7); c.fill();
+    c.strokeStyle = '#7c2d12'; c.lineWidth = 2; c.beginPath(); c.moveTo(cx, cy + 22); c.quadraticCurveTo(cx + 12, cy + 34, cx + 24, cy + 28); c.stroke();
+    c.fillStyle = '#ef476f'; c.beginPath(); c.arc(cx + 12, cy + 31, 3.5, 0, 7); c.arc(cx + 22, cy + 29, 3.5, 0, 7); c.fill();
+  } else if (u.id === 'sella') { // wave crest inside the droplet
+    c.strokeStyle = '#e0fbff'; c.lineWidth = 4; c.beginPath();
+    c.moveTo(cx - 12, cy + 8); c.quadraticCurveTo(cx - 4, cy - 2, cx + 3, cy + 8); c.quadraticCurveTo(cx + 9, cy + 16, cx + 13, cy + 8); c.stroke();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx, cy - 8, 4.5, 0, 7); c.fill();
+  } else if (u.id === 'orin') { // lantern: sun core + rays
+    c.strokeStyle = '#a67c00'; c.lineWidth = 3; c.beginPath();
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4;
+      c.moveTo(cx + Math.cos(a) * 12, cy + Math.sin(a) * 12); c.lineTo(cx + Math.cos(a) * 17, cy + Math.sin(a) * 17); } c.stroke();
+    c.fillStyle = '#fff7cc'; c.beginPath(); c.arc(cx, cy, 10, 0, 7); c.fill();
+    c.fillStyle = '#e07a1f'; c.beginPath(); c.arc(cx, cy, 4.5, 0, 7); c.fill();
+  } else if (u.id === 'paz') { // drum head + sticks
+    c.fillStyle = '#fff3e0'; c.beginPath(); c.ellipse(cx, cy + 2, 14, 11, 0, 0, 7); c.fill();
+    c.strokeStyle = '#7c2d12'; c.lineWidth = 3.5; c.beginPath();
+    c.moveTo(cx - 18, cy - 20); c.lineTo(cx - 5, cy - 4); c.moveTo(cx + 18, cy - 20); c.lineTo(cx + 6, cy - 5); c.stroke();
+    c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(cx - 18, cy - 20, 4, 0, 7); c.arc(cx + 18, cy - 20, 4, 0, 7); c.fill();
+  } else if (u.id === 'crab') { // claws + eye stalks
+    c.fillStyle = u.color; c.strokeStyle = u.dark; c.lineWidth = 2.5;
+    for (const sgn of [-1, 1]) { c.beginPath(); c.arc(cx + sgn * 24, cy - 8, 9, 0, 7); c.fill(); c.stroke();
+      c.beginPath(); c.moveTo(cx + sgn * 24, cy - 8); c.lineTo(cx + sgn * 31, cy - 15); c.stroke(); }
+    c.strokeStyle = u.dark; c.lineWidth = 2.5; c.beginPath();
+    c.moveTo(cx - 7, cy - 6); c.lineTo(cx - 9, cy - 16); c.moveTo(cx + 7, cy - 6); c.lineTo(cx + 9, cy - 16); c.stroke();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx - 9, cy - 17, 4, 0, 7); c.arc(cx + 9, cy - 17, 4, 0, 7); c.fill();
+    c.fillStyle = '#14213d'; c.beginPath(); c.arc(cx - 9, cy - 17, 2, 0, 7); c.arc(cx + 9, cy - 17, 2, 0, 7); c.fill();
+  } else if (u.id === 'eel') { // glass fins + eye
+    c.strokeStyle = '#c7d2fe'; c.lineWidth = 3; c.beginPath();
+    c.moveTo(cx - 12, cy + 12); c.quadraticCurveTo(cx - 4, cy, cx + 6, cy + 8); c.stroke();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx + 15, cy - 16, 4.5, 0, 7); c.fill();
+    c.fillStyle = '#14213d'; c.beginPath(); c.arc(cx + 16, cy - 16, 2.2, 0, 7); c.fill();
+  } else if (u.id === 'golem') { // salt crust cracks + glowing core
+    c.strokeStyle = '#e8e2d4'; c.lineWidth = 2; c.beginPath();
+    c.moveTo(cx - 16, cy - 14); c.lineTo(cx - 6, cy - 2); c.lineTo(cx - 14, cy + 10);
+    c.moveTo(cx + 15, cy - 12); c.lineTo(cx + 7, cy + 2); c.lineTo(cx + 14, cy + 14); c.stroke();
+    c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(cx, cy + 2, 7, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx - 8, cy - 12, 3, 0, 7); c.arc(cx + 8, cy - 12, 3, 0, 7); c.fill();
+  } else if (u.id === 'spitter') { // brine bulb + snout
+    c.fillStyle = '#93c5fd'; c.beginPath(); c.arc(cx - 2, cy + 8, 11, 0, 7); c.fill();
+    c.strokeStyle = u.dark; c.lineWidth = 4; c.beginPath(); c.moveTo(cx + 8, cy - 14); c.lineTo(cx + 22, cy - 20); c.stroke();
+    c.fillStyle = '#b8f4f6'; c.beginPath(); c.arc(cx + 25, cy - 21, 4, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx + 2, cy - 14, 4, 0, 7); c.fill();
+    c.fillStyle = '#14213d'; c.beginPath(); c.arc(cx + 3, cy - 14, 2, 0, 7); c.fill();
+  } else if (u.id === 'heron') { // wing sweep + eye
+    c.strokeStyle = '#dbeafe'; c.lineWidth = 3.5; c.beginPath();
+    c.moveTo(cx - 10, cy + 14); c.quadraticCurveTo(cx + 2, cy, cx + 10, cy + 12); c.stroke();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(cx + 10, cy - 20, 3.5, 0, 7); c.fill();
+    c.fillStyle = '#14213d'; c.beginPath(); c.arc(cx + 11, cy - 20, 1.8, 0, 7); c.fill();
+  }
+  c.lineCap = 'butt';
 }
 function drawUnit(c, state, u, t) {
   const px = BX + u.x * TILE, py = BY + u.y * TILE, bob = Math.sin(t / 500 + u.x) * 2;
@@ -58,18 +184,78 @@ function drawUnit(c, state, u, t) {
     c.strokeStyle = '#e63946'; c.lineWidth = 2; rr(c, px + 7, py + 7, TILE - 14, TILE - 14, 8); c.stroke(); }
   drawSilhouette(c, u, px + 32, py + 30 + bob);
   if (u.acted && u.side === 'hero') { c.fillStyle = '#ffffffaa'; rr(c, px + 4, py + 4, TILE - 8, TILE - 8, 10); c.fill(); text(c, '✓', px + 32, py + 32, 24, '#2a9d8f', 'bold', 'center'); }
-  // HP bar + numbers
-  c.fillStyle = '#17301f'; rr(c, px + 7, py + 53, 50, 9, 4); c.fill();
+  // HP bar with the number inside it, clear of the silhouette.
+  c.fillStyle = '#17301f'; rr(c, px + 6, py + 51, 52, 12, 6); c.fill();
   c.fillStyle = u.hp / u.maxHp > .35 ? '#38b000' : '#e63946';
-  rr(c, px + 8, py + 54, 48 * Math.max(0, u.hp / u.maxHp), 7, 3); c.fill();
-  text(c, `${u.hp}`, px + 32, py + 48, 12, '#17301f', 'bold', 'center');
-  if (u.shield > 0) text(c, '🛡' + u.shield, px + 8, py + 12, 12, '#0369a1');
-  if (u.slow) text(c, 'SLOW', px + 56, py + 12, 10, '#6d28d9', 'bold', 'right');
+  rr(c, px + 7, py + 52, 50 * Math.max(0, u.hp / u.maxHp), 10, 5); c.fill();
+  text(c, `${u.hp}`, px + 32, py + 57.5, 10.5, '#ffffff', 'bold', 'center');
+  if (u.shield > 0) { c.fillStyle = '#0369a1'; rr(c, px + 2, py + 14, 34, 16, 8); c.fill();
+    text(c, '🛡' + u.shield, px + 19, py + 23, 11, '#e0f2fe', 'bold', 'center'); }
+  if (u.slow) { c.fillStyle = '#6d28d9'; rr(c, px + 26, py + 14, 36, 16, 8); c.fill();
+    text(c, '❄SLOW', px + 44, py + 23, 10, '#ede9fe', 'bold', 'center'); }
   if (u.side === 'enemy') {
     const intent = enemyIntent(state, u);
-    c.fillStyle = '#1d3557'; rr(c, px + 2, py - 2, 60, 17, 8); c.fill();
-    text(c, intent.label, px + 32, py + 7, 11, '#ffe8a3', 'bold', 'center');
-  } else text(c, u.name, px + 32, py + 10, 12, '#5b3413', 'bold', 'center');
+    c.font = 'bold 11px Verdana, sans-serif';
+    const w = Math.max(62, c.measureText(intent.label).width + 14);
+    const cx = Math.max(BX + w / 2, Math.min(BX + COLS * TILE - w / 2, px + 32)); // never clip off-board
+    c.fillStyle = intent.kind === 'strike' ? '#9d0208' : intent.kind === 'gate' ? '#7c2d12' : '#1d3557';
+    rr(c, cx - w / 2, py - 4, w, 17, 8); c.fill();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
+    text(c, intent.label, cx, py + 5, 11, '#ffe8a3', 'bold', 'center');
+  } else { // hero name tag in their own colour
+    c.font = 'bold 12px Verdana, sans-serif';
+    const w = c.measureText(u.name).width + 16;
+    c.fillStyle = u.dark; rr(c, px + 32 - w / 2, py - 4, w, 17, 8); c.fill();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
+    text(c, u.name, px + 32, py + 5, 12, '#ffffff', 'bold', 'center');
+  }
+}
+// The moment an ability lands: kite-shot arc, spear shove chevrons, sluice
+// surge wave, lantern mend beam. state.actionFx = {kind, from, to} in tiles.
+function drawActionFx(c, fx) {
+  const ax = BX + fx.from.x * TILE + 32, ay = BY + fx.from.y * TILE + 26;
+  const bx = BX + fx.to.x * TILE + 32, by = BY + fx.to.y * TILE + 26;
+  c.lineCap = 'round';
+  if (fx.kind === 'shot') { // arcing kite-arrow with fletching, impact star
+    c.strokeStyle = '#7c2d12'; c.lineWidth = 3.5; c.setLineDash([9, 6]); c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2, Math.min(ay, by) - 90, bx, by); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#ef476f'; c.beginPath(); c.moveTo(ax, ay); c.lineTo(ax - 14, ay - 10); c.lineTo(ax - 4, ay + 4); c.closePath(); c.fill();
+    burst(c, bx, by, '#ffd23f');
+  } else if (fx.kind === 'shove') { // spear thrust + push chevrons + dust
+    c.strokeStyle = '#7c2d12'; c.lineWidth = 6; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+    c.fillStyle = '#e8e2d4'; c.beginPath(); c.moveTo(bx + 16, by); c.lineTo(bx - 2, by - 9); c.lineTo(bx - 2, by + 9); c.closePath(); c.fill();
+    c.strokeStyle = '#e63946'; c.lineWidth = 5;
+    for (let i = 0; i < 2; i++) { const cx = bx + 24 + i * 20; c.beginPath();
+      c.moveTo(cx, by - 16); c.lineTo(cx + 14, by); c.lineTo(cx, by + 16); c.stroke(); }
+    burst(c, bx + 8, by + 22, '#d9bd7f');
+  } else if (fx.kind === 'surge') { // rolling wave that carries the foe away
+    c.fillStyle = '#35c4c7a8'; c.beginPath();
+    c.moveTo(ax, ay + 24); c.quadraticCurveTo((ax + bx) / 2, ay - 28, bx + 26, by + 6);
+    c.quadraticCurveTo(bx + 30, by + 30, bx - 6, by + 26); c.lineTo(ax, ay + 24); c.closePath(); c.fill();
+    c.strokeStyle = '#e0fbff'; c.lineWidth = 4; c.beginPath();
+    c.moveTo(ax + 4, ay + 10); c.quadraticCurveTo((ax + bx) / 2, ay - 26, bx + 22, by); c.stroke();
+    c.fillStyle = '#ffffff'; for (let i = 0; i < 5; i++) { c.beginPath();
+      c.arc(bx + 6 + i * 11, by - 12 - (i % 3) * 9, 4.5, 0, 7); c.fill(); }
+    burst(c, bx + 34, by + 24, '#7dd3d8');
+  } else if (fx.kind === 'mend') { // lantern beam, rising motes, shield ring
+    c.strokeStyle = '#ffd23f'; c.lineWidth = 7; c.globalAlpha = .55; c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2, Math.min(ay, by) - 56, bx, by); c.stroke(); c.globalAlpha = 1;
+    c.strokeStyle = '#fff7cc'; c.lineWidth = 3; c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2, Math.min(ay, by) - 56, bx, by); c.stroke();
+    c.strokeStyle = '#38b000'; c.lineWidth = 3.5; c.setLineDash([7, 5]);
+    c.beginPath(); c.arc(bx, by + 4, 30, 0, 7); c.stroke(); c.setLineDash([]);
+    text(c, '✚', bx, by - 34, 24, '#15803d', 'bold', 'center');
+    c.fillStyle = '#ffd23f'; for (let i = 0; i < 4; i++) { c.beginPath();
+      c.arc(bx - 18 + i * 12, by - 18 - (i % 2) * 14, 3.5, 0, 7); c.fill(); }
+  }
+  c.lineCap = 'butt';
+}
+function burst(c, x, y, color) {
+  c.strokeStyle = color; c.lineWidth = 4; c.beginPath();
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4;
+    c.moveTo(x + Math.cos(a) * 10, y + Math.sin(a) * 10);
+    c.lineTo(x + Math.cos(a) * 22, y + Math.sin(a) * 22); }
+  c.stroke();
 }
 function panel(c, x, y, w, h, fill = '#fffaf0') {
   c.fillStyle = fill; rr(c, x, y, w, h, 14); c.fill(); c.strokeStyle = '#d9a441'; c.lineWidth = 2; c.stroke();
@@ -80,28 +266,61 @@ export function drawGame(c, state, t = 0) {
   c.fillStyle = '#ffcf56'; c.beginPath(); c.arc(1215, 52, 34, 0, 7); c.fill();
   text(c, '☀ TERRACELIGHT', 24, 32, 28, '#7c2d12');
   text(c, 'TACTICS · Kite Wardens of the Salt Steps', 26, 62, 14, '#9a5b13', 'bold');
-  text(c, state.map.name, 590, 30, 19, '#0e7490', 'bold', 'center');
-  text(c, state.map.objective, 590, 58, 15, '#17301f', 'bold', 'center');
-  text(c, `Round ${state.round}/${state.map.par} · ${state.phase === 'player' ? 'YOUR TURN' : 'ENEMY PHASE'} · ${state.difficulty} · seed ${state.seed}`, 590, 82, 14, '#6b4f1d', 'bold', 'center');
-  // Turn-order ribbon (speed order, acted dimmed)
+  text(c, state.map.name, 590, 26, 19, '#0e7490', 'bold', 'center');
+  // Objective banner: the win condition, impossible to miss.
+  c.font = 'bold 16px Verdana, sans-serif';
+  const ow = c.measureText(state.map.objective).width + 44;
+  c.fillStyle = '#17301f'; rr(c, 590 - ow / 2, 42, ow, 30, 15); c.fill();
+  c.strokeStyle = '#ffd23f'; c.lineWidth = 2; c.stroke();
+  text(c, '🎯 ' + state.map.objective, 590, 58, 16, '#ffe8a3', 'bold', 'center');
+  text(c, `Round ${state.round}/${state.map.par} · ${state.phase === 'player' ? 'YOUR TURN' : 'ENEMY PHASE'} · ${state.difficulty} · seed ${state.seed}`, 590, 88, 14, '#6b4f1d', 'bold', 'center');
+  // Turn-order ribbon: heroes by name, foes by class, acted dimmed with a tick.
   const order = [...state.units].filter(u => u.hp > 0).sort((a, b) => b.speed - a.speed);
-  text(c, 'TURN ORDER', 24, 112, 12, '#7c2d12');
+  text(c, 'TURN ORDER →', 24, 112, 12, '#7c2d12');
   order.slice(0, 12).forEach((u, i) => {
-    const x = 118 + i * 56;
-    c.fillStyle = u.acted ? '#d8cfc0' : u.color; rr(c, x, 98, 50, 28, 14); c.fill();
-    c.strokeStyle = state.selected === u ? '#e63946' : u.dark; c.lineWidth = state.selected === u ? 3 : 1; c.stroke();
-    text(c, u.side === 'hero' ? u.name : u.glyph.toUpperCase() + ' ' + u.hp, x + 25, 113, 12, '#fff', 'bold', 'center');
+    const x = 128 + i * 55;
+    c.fillStyle = u.acted ? '#d8cfc0' : u.color; rr(c, x, 98, 51, 28, 14); c.fill();
+    c.strokeStyle = state.selected === u ? '#e63946' : '#ffffff'; c.lineWidth = state.selected === u ? 3.5 : 1.5; c.stroke();
+    const label = u.side === 'hero' ? u.name : u.role.split(' ').pop();
+    text(c, (u.acted ? '✓ ' : '') + label, x + 25, 113, label.length > 6 ? 10.5 : 12, u.acted ? '#6b5d45' : '#fff', 'bold', 'center');
   });
+  // Board frame with a soft drop shadow.
+  c.fillStyle = '#8a6a2f44'; rr(c, BX - 7, BY - 5, COLS * TILE + 14, ROWS * TILE + 16, 14); c.fill();
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) drawTile(c, state, x, y, t);
-  // Move overlay (teal dots) then attack overlay (coral rings) — board stays visible.
+  c.strokeStyle = '#b85e00'; c.lineWidth = 3; rr(c, BX - 2, BY - 2, COLS * TILE + 4, ROWS * TILE + 4, 8); c.stroke();
+  // Danger zone: faint violet diamonds where foes can strike next phase.
+  if (state.phase === 'player' && !state.result) for (const k of dangerTiles(state)) {
+    const [x, y] = k.split(',').map(Number), px = BX + x * TILE, py = BY + y * TILE;
+    c.fillStyle = '#7b2cbf3d'; c.beginPath();
+    c.moveTo(px + 11, py + 4); c.lineTo(px + 18, py + 11); c.lineTo(px + 11, py + 18); c.lineTo(px + 4, py + 11); c.closePath(); c.fill();
+  }
+  // Move range: a calm teal wash with a centre dot — terrain stays readable.
   if (state.reach) for (const k of state.reach.cost.keys()) {
     const [x, y] = k.split(',').map(Number);
-    c.fillStyle = '#00a8a855'; rr(c, BX + x * TILE + 4, BY + y * TILE + 4, TILE - 8, TILE - 8, 10); c.fill();
-    c.fillStyle = '#006d77'; c.beginPath(); c.arc(BX + x * TILE + 32, BY + y * TILE + 32, 6, 0, 7); c.fill();
+    c.fillStyle = '#00a8a82e'; rr(c, BX + x * TILE + 3, BY + y * TILE + 3, TILE - 6, TILE - 6, 10); c.fill();
+    c.fillStyle = '#006d77cc'; c.beginPath(); c.arc(BX + x * TILE + 32, BY + y * TILE + 32, 5, 0, 7); c.fill();
   }
-  if (state.attackTiles) for (const p of state.attackTiles) {
-    c.strokeStyle = '#e63946'; c.lineWidth = 4; rr(c, BX + p.x * TILE + 5, BY + p.y * TILE + 5, TILE - 10, TILE - 10, 10); c.stroke();
-    text(c, '✕', BX + p.x * TILE + 54, BY + p.y * TILE + 14, 15, '#e63946', 'bold', 'center');
+  // Attack range: ONE perimeter around the whole zone, never a frame per tile.
+  // Only tiles holding a foe get the ✕ target mark.
+  if (state.attackTiles && state.attackTiles.length) {
+    const inZone = new Set(state.attackTiles.map(p => p.x + ',' + p.y));
+    c.fillStyle = '#e6394614';
+    for (const p of state.attackTiles) c.fillRect(BX + p.x * TILE, BY + p.y * TILE, TILE, TILE);
+    c.strokeStyle = '#e63946'; c.lineWidth = 3.5; c.lineCap = 'round'; c.beginPath();
+    for (const p of state.attackTiles) {
+      const px = BX + p.x * TILE, py = BY + p.y * TILE;
+      if (!inZone.has(p.x + ',' + (p.y - 1))) { c.moveTo(px, py + 1); c.lineTo(px + TILE, py + 1); }
+      if (!inZone.has(p.x + ',' + (p.y + 1))) { c.moveTo(px, py + TILE - 1); c.lineTo(px + TILE, py + TILE - 1); }
+      if (!inZone.has((p.x - 1) + ',' + p.y)) { c.moveTo(px + 1, py); c.lineTo(px + 1, py + TILE); }
+      if (!inZone.has((p.x + 1) + ',' + p.y)) { c.moveTo(px + TILE - 1, py); c.lineTo(px + TILE - 1, py + TILE); }
+    }
+    c.stroke(); c.lineCap = 'butt';
+    for (const p of state.attackTiles) {
+      const foe = state.units.find(u => u.hp > 0 && u.side === 'enemy' && u.x === p.x && u.y === p.y);
+      if (foe) { c.strokeStyle = '#e63946'; c.lineWidth = 3; c.beginPath();
+        c.arc(BX + p.x * TILE + 32, BY + p.y * TILE + 32, 27, 0, 7); c.stroke();
+        text(c, '✕', BX + p.x * TILE + 55, BY + p.y * TILE + 13, 16, '#e63946', 'bold', 'center'); }
+    }
   }
   if (state.path && state.path.length > 1) {
     c.strokeStyle = '#ffffff'; c.lineWidth = 6; c.setLineDash([2, 10]); c.beginPath();
@@ -110,10 +329,16 @@ export function drawGame(c, state, t = 0) {
   }
   // Cursor
   c.strokeStyle = '#17301f'; c.lineWidth = 3; rr(c, BX + state.cursor.x * TILE + 2, BY + state.cursor.y * TILE + 2, TILE - 4, TILE - 4, 10); c.stroke();
+  if (state.actionFx) drawActionFx(c, state.actionFx); // behind units: never hides them
   [...state.units].filter(u => u.hp > 0).sort((a, b) => a.y - b.y).forEach(u => drawUnit(c, state, u, t));
-  for (const f of state.fx) text(c, f.text, BX + f.x * TILE + 32, BY + f.y * TILE - 8, 20, f.color, 'bold', 'center');
+  drawNiaBanner(c, state); // objective tag stays on top
+  for (const f of state.fx) { // floating combat text with a white halo
+    c.font = 'bold 21px Verdana, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.strokeStyle = '#ffffff'; c.lineWidth = 5; c.strokeText(f.text, BX + f.x * TILE + 32, BY + f.y * TILE - 10);
+    text(c, f.text, BX + f.x * TILE + 32, BY + f.y * TILE - 10, 21, f.color, 'bold', 'center');
+  }
   // Legend under board
-  text(c, '● move range   ✕ attack range   ▲ elevation   reeds/coral = cover   ~ channel = slow ground   badges = enemy intent', 24, 730, 14, '#5b4a2a', 'bold');
+  text(c, '● move   red outline = attack range   ◆ danger zone   ▲ high ground   🌿 reeds/coral = cover   badges = enemy intent', 24, 730, 13.5, '#5b4a2a', 'bold');
   text(c, state.log[state.log.length - 1] || '', 24, 758, 15, '#17301f', 'bold');
   text(c, state.log[state.log.length - 2] || '', 24, 782, 13, '#7a6a4a', 'normal');
   drawSidePanel(c, state);
@@ -139,9 +364,19 @@ function drawSidePanel(c, state) {
   if (sel && hov && hov.side === 'enemy') {
     const f = forecast(state, sel, hov);
     text(c, `⚔ FORECAST  ${sel.name} → ${hov.name}`, 840, 288, 17, '#ffe8a3');
-    text(c, `${f.hit}% hit · ${f.dmg} damage${f.lethal ? ' · ☠ LETHAL' : ''}`, 840, 318, 20, '#ffffff');
-    text(c, f.counter ? `Counter: ${f.counterHit}% for ${f.counter} dmg` : 'No counter — safe shot', 840, 346, 15, '#a7f3d0');
-    text(c, f.notes.join(' · ') || 'Open ground, no modifiers', 840, 372, 13, '#cbd5e1', 'normal');
+    text(c, `${f.hit}% hit · ${f.dmg} damage${f.lethal ? ' · ☠ LETHAL' : ''}`, 840, 316, 20, '#ffffff');
+    text(c, f.counter ? `Counter: ${f.counterHit}% for ${f.counter} dmg` : 'No counter — safe shot', 840, 340, 15, '#a7f3d0');
+    // Modifier chips: why the numbers are what they are, at a glance.
+    let chipX = 840;
+    for (const tag of (f.tags.length ? f.tags : ['OPEN GROUND'])) {
+      c.font = 'bold 11px Verdana, sans-serif';
+      const w = c.measureText(tag).width + 16;
+      if (chipX + w > 1232) break;
+      c.fillStyle = tag.includes('FLANK') ? '#a4133c' : tag.includes('COVER') ? '#2f7d32' : '#0e7490';
+      rr(c, chipX, 356, w, 22, 11); c.fill();
+      text(c, tag, chipX + w / 2, 368, 11, '#ffffff', 'bold', 'center');
+      chipX += w + 8;
+    }
   } else if (sel && hov && hov.side === 'hero' && sel.id === 'orin') {
     text(c, `✦ LANTERN MEND  Orin → ${hov.name}`, 840, 288, 17, '#ffe8a3');
     text(c, `Heal 12 HP · Shield +6 · 100%`, 840, 320, 20, '#ffffff');
@@ -159,8 +394,8 @@ function drawSidePanel(c, state) {
   text(c, 'KITE WARDENS', 824, 414, 13, '#7c2d12');
   state.units.filter(v => v.side === 'hero').forEach((h, i) => {
     const y = 436 + i * 26;
-    c.fillStyle = h.color; c.beginPath(); c.arc(836, y, 9, 0, 7); c.fill();
-    text(c, h.name, 852, y, 14, '#17301f');
+    c.save(); c.translate(838, y); c.scale(.42, .42); drawSilhouette(c, h, 0, 0); c.restore();
+    text(c, h.name, 858, y, 14, '#17301f');
     c.fillStyle = '#e5dcc8'; rr(c, 920, y - 6, 150, 12, 6); c.fill();
     c.fillStyle = h.hp > 0 ? '#38b000' : '#999'; rr(c, 920, y - 6, 150 * Math.max(0, h.hp / h.maxHp), 12, 6); c.fill();
     text(c, h.hp > 0 ? `${h.hp}/${h.maxHp}${h.acted ? ' ✓' : ''}` : 'DOWN', 1082, y, 13, '#17301f');
@@ -191,7 +426,8 @@ function drawHelp(c) {
   text(c, 'HOW TO PLAY — Kite Wardens', 640, 162, 28, '#ffe8a3', 'bold', 'center');
   const lines = [
     'Each round: move every hero once (teal tiles), then strike a foe in red ✕ range.',
-    'Forecast is exact: cover, elevation and Slow change hit % — read it before you commit.',
+    'Forecast is exact: cover, elevation, Slow and flanking change hit % — read the chips.',
+    'Pin a foe between two wardens to flank it (+10 hit, +2 dmg). Violet ◆ = enemy danger zone.',
     'Mira shoves foes into channels · Tavo shoots farther from high terraces.',
     'Sella surges water to push + Slow · Orin heals + shields · Paz drums an ally to act again.',
     'Enemy badges show intent. Bait crabs from the gate; keep Tavo high, Orin behind reeds.',

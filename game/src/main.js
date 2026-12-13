@@ -27,7 +27,7 @@ function newGame(mapIdx, seed, diffIdx) {
   ];
   return { mapIdx, map, units, seed, rng: seededRng(seed), difficulty: DIFFS[diffIdx], diffIdx,
     round: 1, phase: 'player', selected: null, reach: null, attackTiles: null, path: null,
-    cursor: { x: map.heroes[0][0], y: map.heroes[0][1] }, hoverUnit: null, fx: [],
+    cursor: { x: map.heroes[0][0], y: map.heroes[0][1] }, hoverUnit: null, fx: [], actionFx: null,
     log: [`${map.name}: ${map.objective}. Select a hero.`], help: false, result: null,
     gateHp: 30, rescued: false, undoStack: [] };
 }
@@ -53,6 +53,11 @@ function select(unit) {
 }
 function refreshOverlays() { if (state.selected) select(state.selected); }
 function logFx(x, y, text, color) { state.fx.push({ x, y, text, color }); setTimeout(() => { state.fx = state.fx.filter(f => f.text !== text); }, 1600); }
+// Show the ability landing on the board, then clear it.
+function showAction(kind, from, to) {
+  state.actionFx = { kind, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y } };
+  setTimeout(() => { state.actionFx = null; }, 1500);
+}
 function finishHero(unit) {
   unit.acted = true; state.reach = null; state.attackTiles = null; state.path = null;
   const next = state.units.find(u => u.side === 'hero' && u.hp > 0 && !u.acted);
@@ -62,6 +67,7 @@ function finishHero(unit) {
 function heroAttack(hero, foe) {
   snapshot();
   const f = forecast(state, hero, foe);
+  showAction(hero.id === 'mira' ? 'shove' : hero.id === 'sella' ? 'surge' : 'shot', hero, foe);
   if (state.rng() * 100 < f.hit) {
     applyDamage(state, foe, f.dmg, state.rng);
     logFx(foe.x, foe.y, '-' + f.dmg, '#c1121f'); beep(180, .14, 'square', .06);
@@ -87,6 +93,7 @@ function heroAttack(hero, foe) {
 function heroAbilityOnAlly(hero, ally) {
   snapshot();
   if (hero.id === 'orin') {
+    showAction('mend', hero, ally);
     ally.hp = Math.min(ally.maxHp, ally.hp + 12); ally.shield += 6;
     logFx(ally.x, ally.y, '+12 🛡6', '#15803d'); beep(880, .16);
     state.log.push(`Orin's lantern mends ${ally.name}: +12 HP, Shield 6.`);
@@ -192,35 +199,46 @@ window.addEventListener('keydown', ev => {
 // Screenshot staging: ?shot=1..4 poses real mid-game states for the dossier.
 function stageShot(n) {
   const seed = Number(params.get('seed') || 20261213);
-  if (n === 1) { // Cover: Tavo high, move+attack overlays, forecast vs spitter
+  if (n === 1) { // Cover: Tavo's kite-shot mid-flight, Mira flanking the spitter
     state = newGame(0, seed, 1);
     const tavo = state.units[1]; tavo.x = 5; tavo.y = 4;
     const spitter = state.units.find(u => u.id === 'spitter'); spitter.x = 8; spitter.y = 4; spitter.hp = 17;
-    state.units[0].x = 4; state.units[0].y = 5; state.units[2].x = 3; state.units[2].y = 6;
+    state.units[0].x = 8; state.units[0].y = 5; // Mira pins the spitter: FLANK
+    state.units[2].x = 3; state.units[2].y = 6;
     state.round = 3; select(tavo); state.hoverUnit = spitter; state.cursor = { x: 8, y: 4 };
-    state.log.push('Tavo on the high terrace: +1 range. Forecast is exact — take the shot!');
-  } else if (n === 2) { // Defend the gate, intent badges converging
+    state.actionFx = { kind: 'shot', from: { x: 5, y: 4 }, to: { x: 8, y: 4 } };
+    state.fx.push({ x: 8, y: 3.5, text: '-12', color: '#c1121f' });
+    state.log.push('High ground + Mira flanking: Tavo\'s kite-shot lands for 12!');
+  } else if (n === 2) { // Defend: Mira shoves the golem off the gate approach
     state = newGame(1, seed, 1); state.round = 4; state.gateHp = 21;
-    const mira = state.units[0]; mira.x = 5; mira.y = 4;
-    const golem = state.units.find(u => u.id === 'golem'); golem.x = 8; golem.y = 3; golem.hp = 31;
-    state.units[3].hp = 19; state.units[3].shield = 6;
-    select(mira); state.hoverUnit = golem; state.cursor = { x: 8, y: 3 };
-    state.log.push('Gate at 21 HP, round 4/6 — shove the golem into the channel!');
-  } else if (n === 3) { // Rescue map, Orin mend forecast, Paz haste ready
+    const mira = state.units[0]; mira.x = 6; mira.y = 4;
+    const golem = state.units.find(u => u.id === 'golem'); golem.x = 7; golem.y = 4; golem.hp = 31;
+    state.units[4].x = 7; state.units[4].y = 5; // Paz flanks the golem
+    state.units[1].x = 9; state.units[1].y = 5; // Tavo covers from the terrace
+    state.units[3].x = 4; state.units[3].y = 6; state.units[3].hp = 19; state.units[3].shield = 6;
+    select(mira); state.hoverUnit = golem; state.cursor = { x: 7, y: 4 };
+    state.actionFx = { kind: 'shove', from: { x: 6, y: 4 }, to: { x: 7, y: 4 } };
+    state.fx.push({ x: 7.6, y: 3.5, text: 'SHOVED!', color: '#c1121f' });
+    state.log.push('Gate at 21 HP, round 4/6 — Mira shoves the golem back, Paz flanking!');
+  } else if (n === 3) { // Rescue: Orin's lantern mend lands on Tavo, Nia waiting
     state = newGame(2, seed, 1); state.round = 5;
-    const orin = state.units[3]; orin.x = 6; orin.y = 4;
-    const tavo = state.units[1]; tavo.x = 7; tavo.y = 4; tavo.hp = 11;
+    const orin = state.units[3]; orin.x = 5; orin.y = 4;
+    const tavo = state.units[1]; tavo.x = 7; tavo.y = 4; tavo.hp = 11; tavo.shield = 6;
     state.units[0].x = 8; state.units[0].y = 2; state.units[4].x = 5; state.units[4].y = 5;
     select(orin); state.hoverUnit = tavo; state.cursor = { x: 7, y: 4 };
+    state.actionFx = { kind: 'mend', from: { x: 5, y: 4 }, to: { x: 7, y: 4 } };
+    state.fx.push({ x: 7, y: 3.5, text: '+12 🛡6', color: '#15803d' });
     state.log.push('Nia waits ★ at Coral Shelf. Mend Tavo, then Paz drums Mira onward.');
-  } else if (n === 4) { // Late rout: Sella surge, slowed eel, victory in reach
+  } else if (n === 4) { // Late rout: Sella's surge wave carries the slowed eel
     state = newGame(0, seed, 1); state.round = 6;
     const sella = state.units[2]; sella.x = 6; sella.y = 5;
     const eel = state.units.find(u => u.id === 'eel'); eel.x = 7; eel.y = 5; eel.hp = 9; eel.slow = true;
     for (const u of state.units) if (u.side === 'enemy' && u !== eel && u.id !== 'golem') u.hp = 0;
     const golem = state.units.find(u => u.id === 'golem'); golem.x = 9; golem.y = 5; golem.hp = 14;
-    state.units[0].x = 8; state.units[0].y = 6; state.units[1].x = 5; state.units[1].y = 4;
+    state.units[0].x = 7; state.units[0].y = 6; state.units[1].x = 5; state.units[1].y = 4; // Mira flanks the eel
     select(sella); state.hoverUnit = eel; state.cursor = { x: 7, y: 5 };
+    state.actionFx = { kind: 'surge', from: { x: 6, y: 5 }, to: { x: 7, y: 5 } };
+    state.fx.push({ x: 7, y: 4.5, text: '-9 SLOWED', color: '#6d28d9' });
     state.log.push('Two foes left! Surge the slowed eel into the channel (+3 splash).');
   }
 }

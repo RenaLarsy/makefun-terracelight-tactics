@@ -51,24 +51,47 @@ export function tilesInRange(state, unit, from = unit) {
   }
   return out;
 }
-// Exact forecast: hit% from cover/elevation, damage, counter, kill and push notes.
+// Flanking: another living ally of the attacker stands beside the defender,
+// pinning it between two wardens. Worth +10 hit and +2 damage.
+export function flanker(state, attacker, defender) {
+  return state.units.find(u => u.hp > 0 && u !== attacker && u.side === attacker.side &&
+    Math.abs(u.x - defender.x) + Math.abs(u.y - defender.y) === 1) || null;
+}
+// Danger zone: every tile some enemy could strike next phase, after moving.
+// The board marks these so positioning is a choice, not a surprise.
+export function dangerTiles(state) {
+  const out = new Set();
+  for (const foe of state.units) {
+    if (foe.side !== 'enemy' || foe.hp <= 0) continue;
+    for (const k of reachableTiles(state, foe).cost.keys()) {
+      const [x, y] = k.split(',').map(Number);
+      for (const p of tilesInRange(state, foe, { x, y })) out.add(key(p.x, p.y));
+    }
+  }
+  return out;
+}
+// Exact forecast: hit% from cover/elevation/flank, damage, counter, kill and push notes.
 export function forecast(state, attacker, defender) {
   const at = terrainAt(state, attacker.x, attacker.y), dt = terrainAt(state, defender.x, defender.y);
+  const flank = flanker(state, attacker, defender);
   let hit = 88 - dt.cover + (at.elev > dt.elev ? 12 : at.elev < dt.elev ? -8 : 0);
   if (attacker.id === 'tavo' && at.elev >= 1) hit += 8;
   if (defender.slow) hit += 10;
+  if (flank) hit += 10;
   hit = Math.max(35, Math.min(100, hit));
-  let dmg = Math.max(1, attacker.atk - defender.def + (at.elev > dt.elev ? 2 : 0));
-  const notes = [];
-  if (dt.cover) notes.push(`${dt.name} cover -${dt.cover} hit`);
-  if (at.elev > dt.elev) notes.push('High ground +12 hit, +2 dmg');
-  if (attacker.id === 'mira') { notes.push('Shove: pushes 1 tile'); }
-  if (attacker.id === 'sella') { notes.push('Surge: push + Slow'); }
+  let dmg = Math.max(1, attacker.atk - defender.def + (at.elev > dt.elev ? 2 : 0) + (flank ? 2 : 0));
+  const notes = [], tags = [];
+  if (at.elev > dt.elev) { notes.push('High ground +12 hit, +2 dmg'); tags.push('▲ HIGH GROUND'); }
+  if (flank) { notes.push(`Flanked by ${flank.name} +10 hit, +2 dmg`); tags.push('⤨ FLANK +' + flank.name.toUpperCase()); }
+  if (dt.cover) { notes.push(`${dt.name} cover -${dt.cover} hit`); tags.push('🌿 COVER -' + dt.cover); }
+  if (defender.slow) tags.push('❄ SLOWED');
+  if (attacker.id === 'mira') { notes.push('Shove: pushes 1 tile'); tags.push('➤ SHOVE'); }
+  if (attacker.id === 'sella') { notes.push('Surge: push + Slow'); tags.push('🌊 SURGE + SLOW'); }
   const d = dist(attacker, defender), [lo, hi] = attackRange(defender, state);
   const canCounter = defender.hp - dmg > 0 && d >= lo && d <= hi;
   const counter = canCounter ? Math.max(1, Math.ceil((defender.atk - attacker.def) / 2)) : 0;
   const counterHit = canCounter ? Math.max(35, Math.min(100, 80 - at.cover)) : 0;
-  return { hit, dmg, counter, counterHit, lethal: dmg >= defender.hp + (defender.shield || 0), notes };
+  return { hit, dmg, counter, counterHit, lethal: dmg >= defender.hp + (defender.shield || 0), notes, tags, flank };
 }
 export function applyDamage(state, target, dmg, rng) {
   let left = dmg;
@@ -84,13 +107,24 @@ export function pushUnit(state, target, from) {
   return state.map.rows[ny][nx] === '~' ? 'channel' : 'moved';
 }
 // Enemy intent: nearest hero (or the gate on defend maps), shown as badges.
+// The badge says what will actually happen: strike now, batter the gate, or
+// hunt a named warden with the tiles still to close.
 export function enemyIntent(state, enemy) {
   const heroes = state.units.filter(u => u.side === 'hero' && u.hp > 0);
   if (state.map.kind === 'defend' && (enemy.id === 'golem' || enemy.id === 'crab')) {
-    return { label: '→ GATE', target: { x: 5, y: 2, name: 'Sluice Gate' } };
+    const gate = { x: 5, y: 2, name: 'Sluice Gate' };
+    const close = Math.abs(enemy.x - 5) + Math.abs(enemy.y - 2) <= 2;
+    return { label: close ? '⚙ BATTERS GATE!' : '⚙ → GATE', target: gate, kind: 'gate' };
   }
+  const [lo, hi] = enemy.range;
+  const inRange = heroes.filter(h => { const d = dist(enemy, h); return d >= lo && d <= hi; })
+    .sort((a, b) => a.hp - b.hp)[0];
+  if (inRange) return { label: '⚔ strikes ' + inRange.name + '!', target: inRange, kind: 'strike' };
   heroes.sort((a, b) => dist(enemy, a) - dist(enemy, b));
-  return { label: '→ ' + (heroes[0]?.name || '?'), target: heroes[0] };
+  const prey = heroes[0];
+  if (!prey) return { label: '…', target: null, kind: 'idle' };
+  const steps = Math.max(0, dist(enemy, prey) - hi);
+  return { label: '▸ hunts ' + prey.name + (steps ? ' · ' + steps : ''), target: prey, kind: 'hunt' };
 }
 // One enemy activation: advance to best tile, attack if in range. Returns log lines.
 export function runEnemyActivation(state, enemy, rng, fx) {

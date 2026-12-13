@@ -9,8 +9,13 @@ Wardens (spear-push, high-ground kite archer, sluice surge, lantern medic,
 haste drummer) against slate-blue brine creatures across turquoise channels.
 
 - Grid tactics with move + attack range overlays, exact damage/counter
-  forecasts, enemy intent badges, elevation, reed/coral cover, channel
-  terrain, status (Slow, Shield, Haste), undo and an enemy AI phase.
+  forecasts with modifier chips (high ground, cover, flank, shove/surge),
+  flanking (+10 hit, +2 dmg when a foe is pinned between two wardens), an
+  enemy danger-zone marker, intent badges that say strike/hunt/gate,
+  elevation, reed/coral cover, channel terrain, status (Slow, Shield,
+  Haste), undo and an enemy AI phase. Every class has its own silhouette
+  and role icon; abilities land with on-board effects (kite-shot arc, spear
+  shove, sluice surge wave, lantern mend beam).
 - 3 maps/objectives: rout, defend the Sluice Gate, rescue Nia.
 - Keyboard + mouse, seeded daily, 3 difficulties, WebAudio feedback.
 
