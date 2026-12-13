@@ -1,0 +1,144 @@
+// Tactics engine: movement flood-fill, combat forecast, status and enemy AI.
+import { COLS, ROWS, TERRAIN } from './data.js';
+export const key = (x, y) => x + ',' + y;
+export const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+export const inBounds = (x, y) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
+export function terrainAt(state, x, y) { return TERRAIN[state.map.rows[y][x]]; }
+export function unitAt(state, x, y) { return state.units.find(u => u.hp > 0 && u.x === x && u.y === y); }
+
+// Dijkstra over terrain costs; occupied tiles block, allies may be passed.
+export function reachableTiles(state, unit) {
+  const budget = Math.max(0, unit.move + (unit.slow ? -2 : 0) + (unit.haste ? 2 : 0));
+  const cost = new Map([[key(unit.x, unit.y), 0]]), prev = new Map(), open = [[0, unit.x, unit.y]];
+  while (open.length) {
+    open.sort((a, b) => a[0] - b[0]);
+    const [c, x, y] = open.shift();
+    if (c > cost.get(key(x, y))) continue;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (!inBounds(nx, ny)) continue;
+      const t = terrainAt(state, nx, ny);
+      if (t.cost >= 99) continue;
+      const occ = unitAt(state, nx, ny);
+      if (occ && occ.side !== unit.side) continue;
+      const nc = c + t.cost;
+      if (nc <= budget && nc < (cost.get(key(nx, ny)) ?? 99)) {
+        cost.set(key(nx, ny), nc); prev.set(key(nx, ny), key(x, y)); open.push([nc, nx, ny]);
+      }
+    }
+  }
+  for (const k of [...cost.keys()]) {
+    const [x, y] = k.split(',').map(Number), occ = unitAt(state, x, y);
+    if (occ && occ !== unit) cost.delete(k);
+  }
+  return { cost, prev };
+}
+export function pathTo(reach, x, y) {
+  const path = []; let k = key(x, y);
+  while (k) { const [px, py] = k.split(',').map(Number); path.unshift({ x: px, y: py }); k = reach.prev.get(k); }
+  return path;
+}
+export function attackRange(unit, state) {
+  let [lo, hi] = unit.range;
+  if (unit.id === 'tavo' && terrainAt(state, unit.x, unit.y).elev >= 1) hi += 1;
+  return [lo, hi];
+}
+export function tilesInRange(state, unit, from = unit) {
+  const [lo, hi] = attackRange(unit, state), out = [];
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    const d = Math.abs(x - from.x) + Math.abs(y - from.y);
+    if (d >= lo && d <= hi && terrainAt(state, x, y).cost < 99) out.push({ x, y });
+  }
+  return out;
+}
+// Exact forecast: hit% from cover/elevation, damage, counter, kill and push notes.
+export function forecast(state, attacker, defender) {
+  const at = terrainAt(state, attacker.x, attacker.y), dt = terrainAt(state, defender.x, defender.y);
+  let hit = 88 - dt.cover + (at.elev > dt.elev ? 12 : at.elev < dt.elev ? -8 : 0);
+  if (attacker.id === 'tavo' && at.elev >= 1) hit += 8;
+  if (defender.slow) hit += 10;
+  hit = Math.max(35, Math.min(100, hit));
+  let dmg = Math.max(1, attacker.atk - defender.def + (at.elev > dt.elev ? 2 : 0));
+  const notes = [];
+  if (dt.cover) notes.push(`${dt.name} cover -${dt.cover} hit`);
+  if (at.elev > dt.elev) notes.push('High ground +12 hit, +2 dmg');
+  if (attacker.id === 'mira') { notes.push('Shove: pushes 1 tile'); }
+  if (attacker.id === 'sella') { notes.push('Surge: push + Slow'); }
+  const d = dist(attacker, defender), [lo, hi] = attackRange(defender, state);
+  const canCounter = defender.hp - dmg > 0 && d >= lo && d <= hi;
+  const counter = canCounter ? Math.max(1, Math.ceil((defender.atk - attacker.def) / 2)) : 0;
+  const counterHit = canCounter ? Math.max(35, Math.min(100, 80 - at.cover)) : 0;
+  return { hit, dmg, counter, counterHit, lethal: dmg >= defender.hp + (defender.shield || 0), notes };
+}
+export function applyDamage(state, target, dmg, rng) {
+  let left = dmg;
+  if (target.shield > 0) { const absorbed = Math.min(target.shield, left); target.shield -= absorbed; left -= absorbed; }
+  target.hp = Math.max(0, target.hp - left);
+  return left;
+}
+export function pushUnit(state, target, from) {
+  const dx = Math.sign(target.x - from.x), dy = Math.sign(target.y - from.y);
+  const nx = target.x + dx, ny = target.y + dy;
+  if (!inBounds(nx, ny) || terrainAt(state, nx, ny).cost >= 99 || unitAt(state, nx, ny)) return 'blocked';
+  target.x = nx; target.y = ny;
+  return state.map.rows[ny][nx] === '~' ? 'channel' : 'moved';
+}
+// Enemy intent: nearest hero (or the gate on defend maps), shown as badges.
+export function enemyIntent(state, enemy) {
+  const heroes = state.units.filter(u => u.side === 'hero' && u.hp > 0);
+  if (state.map.kind === 'defend' && (enemy.id === 'golem' || enemy.id === 'crab')) {
+    return { label: '→ GATE', target: { x: 5, y: 2, name: 'Sluice Gate' } };
+  }
+  heroes.sort((a, b) => dist(enemy, a) - dist(enemy, b));
+  return { label: '→ ' + (heroes[0]?.name || '?'), target: heroes[0] };
+}
+// One enemy activation: advance to best tile, attack if in range. Returns log lines.
+export function runEnemyActivation(state, enemy, rng, fx) {
+  const log = [], intent = enemyIntent(state, enemy);
+  const target = intent.target;
+  if (!target) return log;
+  const reach = reachableTiles(state, enemy);
+  let best = { x: enemy.x, y: enemy.y }, bestScore = 1e9;
+  for (const k of reach.cost.keys()) {
+    const [x, y] = k.split(',').map(Number);
+    const d = Math.abs(x - target.x) + Math.abs(y - target.y);
+    const [lo, hi] = enemy.range;
+    const inRange = d >= lo && d <= hi;
+    const score = (inRange ? -100 : 0) + d * 4 - terrainAt(state, x, y).elev * 2 - terrainAt(state, x, y).cover / 10;
+    if (score < bestScore) { bestScore = score; best = { x, y }; }
+  }
+  enemy.x = best.x; enemy.y = best.y;
+  const heroes = state.units.filter(u => u.side === 'hero' && u.hp > 0);
+  const inRange = heroes.filter(h => { const d = dist(enemy, h); return d >= enemy.range[0] && d <= enemy.range[1]; })
+    .sort((a, b) => a.hp - b.hp);
+  if (state.map.kind === 'defend' && Math.abs(enemy.x - 5) + Math.abs(enemy.y - 2) <= 1 && rng() < 0.7) {
+    state.gateHp = Math.max(0, state.gateHp - Math.max(1, enemy.atk - 3));
+    fx.push({ x: 5, y: 2, text: '-' + Math.max(1, enemy.atk - 3) + ' GATE', color: '#c1121f' });
+    log.push(`${enemy.name} batters the Sluice Gate (${state.gateHp} HP left).`);
+  } else if (inRange[0]) {
+    const hero = inRange[0], f = forecast(state, enemy, hero);
+    if (rng() * 100 < f.hit) {
+      applyDamage(state, hero, f.dmg, rng);
+      fx.push({ x: hero.x, y: hero.y, text: '-' + f.dmg, color: '#c1121f' });
+      log.push(`${enemy.name} hits ${hero.name} for ${f.dmg}.`);
+    } else {
+      fx.push({ x: hero.x, y: hero.y, text: 'MISS', color: '#555' });
+      log.push(`${enemy.name} misses ${hero.name} (${f.hit}% — cover/elevation).`);
+    }
+  } else log.push(`${enemy.name} advances toward ${target.name}.`);
+  enemy.acted = true;
+  return log;
+}
+export function checkEnd(state) {
+  const heroes = state.units.filter(u => u.side === 'hero' && u.hp > 0);
+  const foes = state.units.filter(u => u.side === 'enemy' && u.hp > 0);
+  if (!heroes.length) return 'lose';
+  if (state.map.kind === 'defend') {
+    if (state.gateHp <= 0) return 'lose';
+    if (state.round > state.map.par) return 'win';
+    if (!foes.length) return 'win';
+  }
+  if (state.map.kind === 'rescue' && !state.rescued) return foes.length ? null : 'lose';
+  if (!foes.length) return 'win';
+  return null;
+}
