@@ -1,14 +1,14 @@
 // Rendering: sunlit salt terraces, readable overlays, panels and unit silhouettes.
 import { COLS, ROWS, TERRAIN } from './data.js';
-import { terrainAt, enemyIntent, forecast, attackRange, dangerTiles, victoryGrade, mostValuableWarden, crystalAt, crystalForecast } from './engine.js';
+import { terrainAt, enemyIntent, forecast, attackRange, dangerTiles, victoryGrade, mostValuableWarden, crystalAt, crystalForecast, tilesInRange } from './engine.js';
 export const TILE = 64, BX = 24, BY = 138;
 export const BUTTONS = [
   { id:'end', x:824, y:612, w:196, h:44, label:'▶ END TURN  (E)' },
   { id:'undo', x:1032, y:612, w:196, h:44, label:'↩ UNDO  (U)' },
-  { id:'flood', x:824, y:664, w:150, h:36, label:'🌊 Flood sluice (F)' },
-  { id:'wait', x:982, y:664, w:78, h:36, label:'Wait' },
-  { id:'help', x:1068, y:664, w:78, h:36, label:'Help' },
-  { id:'next', x:1154, y:664, w:74, h:36, label:'Next ▸' },
+  { id:'flood', x:824, y:664, w:140, h:36, label:'🌊 Flood sluice (F)' },
+  { id:'overwatch', x:970, y:664, w:142, h:36, label:'👁 Overwatch (G)' },
+  { id:'wait', x:1118, y:664, w:58, h:36, label:'Wait' },
+  { id:'help', x:1182, y:664, w:58, h:36, label:'Help' },
 ];
 function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
 function text(c, s, x, y, size, color, weight = 'bold', align = 'left') {
@@ -266,6 +266,9 @@ function drawUnit(c, state, u, t, dim = false, badge = true) {
     text(c, '🛡' + u.shield, px + 19, py + 23, 11, '#e0f2fe', 'bold', 'center'); }
   if (u.slow) { c.fillStyle = '#6d28d9'; rr(c, px + 26, py + 14, 36, 16, 8); c.fill();
     text(c, '❄SLOW', px + 44, py + 23, 10, '#ede9fe', 'bold', 'center'); }
+  if (u.overwatch) { c.fillStyle = '#b45309'; rr(c, px + 1, py + 31, 62, 17, 8); c.fill();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
+    text(c, '👁 GUARD', px + 32, py + 40, 10.5, '#fff7ed', 'bold', 'center'); }
   if (!badge) { c.globalAlpha = 1; return; }
   if (u.side === 'enemy') {
     const intent = enemyIntent(state, u);
@@ -486,6 +489,19 @@ export function drawGame(c, state, t = 0) {
     c.moveTo(px + 11, py + 4); c.lineTo(px + 18, py + 11); c.lineTo(px + 11, py + 18); c.lineTo(px + 4, py + 11); c.closePath(); c.fill();
   }
   drawTelegraph(c, state); // boss geyser cross, under units but over terrain
+  // Overwatch zones: amber wash = first foe ending its move here gets shot.
+  for (const h of state.units) if (h.side === 'hero' && h.hp > 0 && h.overwatch) {
+    const zone = tilesInRange(state, h), inZ = new Set(zone.map(p => p.x + ',' + p.y));
+    c.fillStyle = '#f59e0b30';
+    for (const p of zone) c.fillRect(BX + p.x * TILE, BY + p.y * TILE, TILE, TILE);
+    c.strokeStyle = '#b45309'; c.lineWidth = 3; c.setLineDash([7, 5]); c.beginPath();
+    for (const p of zone) { const px = BX + p.x * TILE, py = BY + p.y * TILE;
+      if (!inZ.has(p.x + ',' + (p.y - 1))) { c.moveTo(px, py + 1); c.lineTo(px + TILE, py + 1); }
+      if (!inZ.has(p.x + ',' + (p.y + 1))) { c.moveTo(px, py + TILE - 1); c.lineTo(px + TILE, py + TILE - 1); }
+      if (!inZ.has((p.x - 1) + ',' + p.y)) { c.moveTo(px + 1, py); c.lineTo(px + 1, py + TILE); }
+      if (!inZ.has((p.x + 1) + ',' + p.y)) { c.moveTo(px + TILE - 1, py); c.lineTo(px + TILE - 1, py + TILE); } }
+    c.stroke(); c.setLineDash([]);
+  }
   // Move range: a calm teal wash with a centre dot — terrain stays readable.
   if (!spot && state.reach) for (const k of state.reach.cost.keys()) {
     const [x, y] = k.split(',').map(Number);
@@ -535,7 +551,7 @@ export function drawGame(c, state, t = 0) {
     text(c, f.text, BX + f.x * TILE + 32, BY + f.y * TILE - 10, 21, f.color, 'bold', 'center');
   }
   // Legend under board
-  text(c, '● move   red = attack range   ◆ crystal = shatter chain   ⚠ geyser   ⚙ lever+F flood   ▲ high   🌿 cover   badges = intent', 24, 730, 13, '#5b4a2a', 'bold');
+  text(c, '● move   red = attack   👁 amber = overwatch zone   ◆ shatter chain   ⚠ geyser   ⚙ lever+F flood   ▲ high   🌿 cover', 24, 730, 13, '#5b4a2a', 'bold');
   text(c, state.log[state.log.length - 1] || '', 24, 758, 15, '#17301f', 'bold');
   text(c, state.log[state.log.length - 2] || '', 24, 782, 13, '#7a6a4a', 'normal');
   drawSidePanel(c, state);
@@ -557,7 +573,7 @@ function drawSidePanel(c, state) {
   }
   // Forecast / hover card
   const hov = state.hoverUnit, sel = state.selected;
-  c.fillStyle = '#17301f'; rr(c, 824, 266, 416, 128, 12); c.fill();
+  c.fillStyle = '#17301f'; rr(c, 824, 266, 416, 140, 12); c.fill();
   if (sel && state.hoverCrystal && state.attackTiles?.some(p => p.x === state.hoverCrystal.x && p.y === state.hoverCrystal.y)) {
     const cf = crystalForecast(state, state.hoverCrystal);
     text(c, `◆ RESONANCE  ${sel.name} → Salt Crystal`, 840, 288, 17, '#e9d5ff');
@@ -586,7 +602,8 @@ function drawSidePanel(c, state) {
     const left = Math.max(0, hov.hp + (hov.shield || 0) - f.dmg - chain);
     text(c, `① ${sel.name} -${f.dmg}` + (f.flank ? `  →  ② ${f.flank.name} chain -${chain}` : '') +
       `  →  ${hov.name.split(' ')[0]} ${hov.hp}→${left} HP`, 840, 338, 14.5, '#ffe8a3');
-    text(c, f.counter ? `③ Counter: ${f.counterHit}% for ${f.counter} dmg` : '③ No counter — safe shot', 840, 358, 13.5, '#a7f3d0');
+    text(c, f.counter ? `③ Counter: ${f.counterHit}% for ${f.counter} dmg` : '③ No counter — safe shot', 840, 356, 13.5, '#a7f3d0');
+    text(c, 'Why ' + f.hit + '%: ' + f.why.join(' ') + ' = ' + f.hit + '%', 840, 374, 12, '#fcd34d');
     // Modifier chips: why the numbers are what they are, at a glance.
     let chipX = 840;
     for (const tag of (f.tags.length ? f.tags : ['OPEN GROUND'])) {
@@ -594,14 +611,19 @@ function drawSidePanel(c, state) {
       const w = c.measureText(tag).width + 16;
       if (chipX + w > 1232) break;
       c.fillStyle = tag.includes('FLANK') ? '#a4133c' : tag.includes('COVER') ? '#2f7d32' : '#0e7490';
-      rr(c, chipX, 366, w, 20, 10); c.fill();
-      text(c, tag, chipX + w / 2, 377, 11, '#ffffff', 'bold', 'center');
+      rr(c, chipX, 384, w, 20, 10); c.fill();
+      text(c, tag, chipX + w / 2, 395, 11, '#ffffff', 'bold', 'center');
       chipX += w + 8;
     }
   } else if (sel && hov && hov.side === 'hero' && sel.id === 'orin') {
     text(c, `✦ LANTERN MEND  Orin → ${hov.name}`, 840, 288, 17, '#ffe8a3');
     text(c, `Heal 12 HP · Shield +6 · 100%`, 840, 320, 20, '#ffffff');
     text(c, 'Click the ally to mend. Shield absorbs first.', 840, 350, 14, '#a7f3d0', 'normal');
+  } else if (sel && sel.side === 'hero' && sel.overwatch) {
+    text(c, `👁 OVERWATCH  ${sel.name} on guard`, 840, 288, 17, '#fcd34d');
+    text(c, 'First foe ending its move in the amber zone gets shot', 840, 316, 15, '#ffffff');
+    text(c, 'before it can attack — exact hit % from the forecast.', 840, 338, 14, '#a7f3d0', 'normal');
+    text(c, 'High ground + flank still count. Press G to guard.', 840, 362, 13.5, '#fcd34d');
   } else if (hov) {
     text(c, `${hov.name} — ${hov.role}`, 840, 288, 17, '#ffe8a3');
     text(c, `HP ${hov.hp}/${hov.maxHp} · ATK ${hov.atk} · DEF ${hov.def} · Move ${hov.move} · Range ${hov.range.join('-')}`, 840, 320, 15, '#ffffff');
@@ -631,7 +653,7 @@ function drawSidePanel(c, state) {
     c.strokeStyle = '#b85e00'; c.lineWidth = 2; c.stroke();
     text(c, b.label, b.x + b.w / 2, b.y + b.h / 2, b.h > 40 ? 17 : 14, b.id === 'end' ? '#fff' : '#7c2d12', 'bold', 'center');
   }
-  text(c, 'Click hero → teal move → red foe strike · F floods sluice', 1032, 722, 12, '#7a6a4a', 'bold', 'center');
+  text(c, 'Click hero → teal move → red foe strike · G overwatch · F flood', 1032, 722, 12, '#7a6a4a', 'bold', 'center');
   text(c, 'Arrows+Enter · Tab hero · 1-4 map · D difficulty · R restart', 1032, 744, 11, '#7a6a4a', 'normal', 'center');
 }
 function wrap(c, s, x, y, w, size, color) {
@@ -656,6 +678,7 @@ function drawHelp(c) {
     '◆ Salt crystals: strike one in red range — the crack resonates to crystals within 3, shards rake',
     'foes beside them (7, then 5; wardens -3, ignores DEF). Shove a foe into a crystal to burst it.',
     'Campaign: XP and levels carry across 4 maps. The ♛ Matriarch telegraphs a ⚠ geyser cross — step off it!',
+    '👁 Overwatch (G): guard instead of attacking — first foe ending its move in your amber zone is shot before it strikes.',
     'Undo (U) rewinds your last order. End Turn (E) starts the enemy phase.',
     'Maps: 1 Rout · 2 Defend the Gate · 3 Rescue Nia · 4 Boss. Debrief grades you S/A/B/C with an MVP.',
     'Keyboard: arrows move cursor, Enter select/confirm, Tab next hero, W wait, H help.',

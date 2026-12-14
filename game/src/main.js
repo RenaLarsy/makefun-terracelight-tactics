@@ -1,6 +1,6 @@
 // Terracelight Tactics — game state, input, audio and turn flow.
 import { MAPS, HERO_DEFS, ENEMY_DEFS, seededRng, dailySeed, campaignLevel, XP_PER_LEVEL } from './data.js';
-import { reachableTiles, tilesInRange, forecast, applyDamage, pushUnit, runEnemyActivation, checkEnd, unitAt, dist, pathTo, floodTiles, besideSluice, geyserCross, densestHeroTile, crystalAt, crystalForecast } from './engine.js';
+import { reachableTiles, tilesInRange, forecast, applyDamage, pushUnit, runEnemyActivation, checkEnd, unitAt, dist, pathTo, floodTiles, besideSluice, geyserCross, densestHeroTile, crystalAt, crystalForecast, resolveOverwatch } from './engine.js';
 import { drawGame, TILE, BX, BY, BUTTONS } from './render.js';
 
 const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
@@ -17,7 +17,7 @@ function makeUnit(def, side, x, y, diffIdx) {
   const bonus = side === 'enemy' ? diffIdx : 0;
   return { ...def, side, x, y, maxHp: def.hp + bonus * 4, hp: def.hp + bonus * 4,
     atk: def.atk + bonus, acted: false, moved: false, shield: 0, slow: false, haste: false,
-    stats: { dmg: 0, kills: 0, heals: 0, chains: 0, crystals: 0 } };
+    overwatch: false, stats: { dmg: 0, kills: 0, heals: 0, chains: 0, crystals: 0, overwatch: 0 } };
 }
 // Campaign roster: XP, levels and cleared maps persist between maps, so a
 // warden who shines on the Salt Steps arrives stronger at the Matriarch.
@@ -206,7 +206,7 @@ function heroAttack(hero, foe) {
     }
   } else {
     logFx(foe.x, foe.y, 'MISS', '#555'); beep(240, .1, 'triangle');
-    state.log.push(`${hero.name} misses ${foe.name} (${f.hit}% — ${f.notes.join(', ') || 'open ground'}).`);
+    state.log.push(`${hero.name} misses ${foe.name} — why: ${f.why.join(', ')} = ${f.hit}%.`);
   }
   finishHero(hero);
 }
@@ -220,7 +220,7 @@ function heroAbilityOnAlly(hero, ally) {
     state.log.push(`Orin's lantern mends ${ally.name}: +12 HP, Shield 6.`);
     finishHero(hero);
   } else if (hero.id === 'paz' && ally !== hero && dist(hero, ally) === 1) {
-    ally.acted = false; ally.moved = false; ally.haste = true;
+    ally.acted = false; ally.moved = false; ally.haste = true; ally.overwatch = false;
     logFx(ally.x, ally.y, 'HASTE!', '#a4133c'); beep(523, .1); beep(784, .14);
     state.log.push(`Paz drums ${ally.name} back into action (+2 move)!`);
     hero.acted = true; select(ally);
@@ -228,7 +228,7 @@ function heroAbilityOnAlly(hero, ally) {
 }
 function moveHero(hero, x, y) {
   snapshot();
-  hero.x = x; hero.y = y; hero.moved = true; state.reach = null; state.path = null;
+  hero.x = x; hero.y = y; hero.moved = true; hero.overwatch = false; state.reach = null; state.path = null;
   state.attackTiles = tilesInRange(state, hero);
   beep(440, .06);
   if (state.map.rescue && x === state.map.rescue[0] && y === state.map.rescue[1] && !state.rescued) {
@@ -236,6 +236,15 @@ function moveHero(hero, x, y) {
     state.log.push(`${hero.name} reaches Nia — rescued! Now rout the pack.`);
   } else state.log.push(`${hero.name} moves to the ${'salt steps'}. Strike a red foe or Wait.`);
   settleResult();
+}
+// Overwatch: guard instead of attacking. The amber zone is this warden's
+// range; the first foe ending its move inside it is shot before it strikes.
+function toggleOverwatch(hero) {
+  if (!hero || hero.side !== 'hero' || hero.acted || state.phase !== 'player' || state.result) return;
+  snapshot(); hero.overwatch = true;
+  logFx(hero.x, hero.y - .6, '👁 OVERWATCH', '#b45309'); beep(740, .12, 'triangle', .05);
+  state.log.push(`👁 ${hero.name} on overwatch — first foe ending its move in the amber zone gets shot before it attacks.`);
+  finishHero(hero);
 }
 function endTurn() {
   if (state.phase !== 'player' || state.result) return;
@@ -246,13 +255,13 @@ function endTurn() {
   beep(196, .2, 'sawtooth', .04);
   const foes = state.units.filter(u => u.side === 'enemy' && u.hp > 0).sort((a, b) => b.speed - a.speed);
   foes.forEach((foe, i) => setTimeout(() => {
-    if (foe.hp > 0) state.log.push(...runEnemyActivation(state, foe, state.rng, state.fx));
+    if (foe.hp > 0) state.log.push(...runEnemyActivation(state, foe, state.rng, state.fx, f => resolveOverwatch(state, f, state.rng, state.fx)));
     beep(150 + i * 30, .08, 'square', .03);
     settleResult();
   }, 350 * (i + 1)));
   setTimeout(() => {
     state.round++; state.phase = 'player';
-    for (const u of state.units) { u.acted = false; u.moved = false; if (u.side === 'hero') u.slow = false; }
+    for (const u of state.units) { u.acted = false; u.moved = false; u.overwatch = false; if (u.side === 'hero') u.slow = false; }
     for (const u of state.units) if (u.side === 'enemy') u.slow = false;
     settleResult();
     if (state.flooded.size) { state.flooded = new Set(); state.log.push('The floodwater recedes from the salt pans.'); }
@@ -283,6 +292,7 @@ function doButton(id) {
   else if (id === 'wait' && state.selected?.side === 'hero') { snapshot(); state.log.push(`${state.selected.name} waits, kite high.`); finishHero(state.selected); }
   else if (id === 'help') state.help = !state.help;
   else if (id === 'flood') openSluiceFlood(state.selected);
+  else if (id === 'overwatch') toggleOverwatch(state.selected);
   else if (id === 'next') { state = newGame((state.mapIdx + 1) % MAPS.length, state.seed, state.diffIdx); select(state.units[0]); }
 }
 function canvasPos(ev) {
@@ -324,6 +334,7 @@ window.addEventListener('keydown', ev => {
   else if (k === 'h') state.help = !state.help;
   else if (k === 'n') doButton('next');
   else if (k === 'f') openSluiceFlood(state.selected);
+  else if (k === 'g') toggleOverwatch(state.selected);
   else if (k === 'r') { campaign = JSON.parse(state.campaignStart); state = newGame(state.mapIdx, state.seed, state.diffIdx); select(state.units[0]); }
   else if (k === 'd') { campaign = JSON.parse(state.campaignStart); state = newGame(state.mapIdx, state.seed, (state.diffIdx + 1) % 3); select(state.units[0]); }
   else if (['1','2','3','4'].includes(k)) { state = newGame(Number(k) - 1, state.seed, state.diffIdx); select(state.units[0]); }
@@ -337,12 +348,12 @@ function stageShot(n) {
     state = newGame(3, seed, 1); state.round = 4;
     const tavo = state.units[1]; tavo.x = 6; tavo.y = 3;
     const boss = state.units.find(u => u.boss); boss.x = 9; boss.y = 3; boss.hp = 41;
-    state.units[0].x = 10; state.units[0].y = 4; // Mira pins the Matriarch from the east
+    state.units[0].x = 10; state.units[0].y = 4; state.units[0].overwatch = true; state.units[0].acted = true; // Mira pins + guards
     state.units[2].x = 4; state.units[2].y = 3; state.units[3].x = 5; state.units[3].y = 6;
     state.units[4].x = 6; state.units[4].y = 7;
     state.telegraph = geyserCross(4, 6); // cross erupts next phase — step off it
     select(tavo); state.hoverUnit = null; state.hoverCrystal = { x: 8, y: 3 }; state.cursor = { x: 8, y: 3 };
-    state.log.push('◆ Resonance: Tavo shatters one crystal — the crack chains to 3, raking Matriarch, crab and eel!');
+    state.log.push('◆ Resonance chain x3 + 👁 Mira on overwatch: first foe into her amber zone is shot before it strikes!');
   } else if (n === 2) { // Defend: sluice flood just thrown, pans under water
     stageCampaign({ mira: 36, tavo: 33, sella: 28, orin: 12, paz: 18 }, [0]);
     state = newGame(1, seed, 1); state.round = 4; state.gateHp = 21;
@@ -350,18 +361,18 @@ function stageShot(n) {
     state.flooded = floodTiles(state); state.floodRound = state.round;
     const golem = state.units.find(u => u.id === 'golem'); golem.x = 7; golem.y = 4; golem.hp = 27; golem.slow = true;
     const mira = state.units[0]; mira.x = 6; mira.y = 4;
-    state.units[4].x = 7; state.units[4].y = 5; state.units[1].x = 9; state.units[1].y = 5;
+    state.units[4].x = 7; state.units[4].y = 5; state.units[4].overwatch = true; state.units[4].acted = true; state.units[1].x = 9; state.units[1].y = 5;
     state.units[3].x = 4; state.units[3].y = 6; state.units[3].hp = 19; state.units[3].shield = 6;
     select(mira); state.hoverUnit = golem; state.cursor = { x: 7, y: 4 };
     state.actionFx = { kind: 'flood', from: { x: 3, y: 4 }, to: { x: 7, y: 4 } };
     state.fx.push({ x: 7.6, y: 3.4, text: '-4 FLOOD ❄', color: '#0e7490' });
-    state.log.push('Sella threw the sluice lever: pans flooded, golem battered + Slowed. Mira, shove it!');
+    state.log.push('Flood + 👁 Paz overwatch guard the gate. Forecast shows why: 88 base, cover, flank.');
   } else if (n === 3) { // Rescue: Orin's lantern mend lands on Tavo, Nia waiting
     stageCampaign({ mira: 38, tavo: 35, sella: 30, orin: 33, paz: 21 }, [0, 1]);
     state = newGame(2, seed, 1); state.round = 5;
     const orin = state.units[3]; orin.x = 5; orin.y = 4;
     const tavo = state.units[1]; tavo.x = 7; tavo.y = 4; tavo.hp = 11; tavo.shield = 6;
-    state.units[0].x = 8; state.units[0].y = 2; state.units[4].x = 5; state.units[4].y = 5;
+    state.units[0].x = 8; state.units[0].y = 2; state.units[4].x = 5; state.units[4].y = 5; state.units[2].overwatch = true; state.units[2].acted = true;
     select(orin); state.hoverUnit = tavo; state.cursor = { x: 7, y: 4 };
     state.actionFx = { kind: 'mend', from: { x: 5, y: 4 }, to: { x: 7, y: 4 } };
     state.fx.push({ x: 7, y: 3.5, text: '+12 🛡6', color: '#15803d' });

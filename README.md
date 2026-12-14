@@ -26,6 +26,13 @@ haste drummer) against slate-blue brine creatures across turquoise channels.
   shoving a foe into a crystal bursts it too, and shattered crystal leaves
   cracked-salt cover. Hovering a crystal spotlights the exact chain and
   every victim's shard damage before you commit.
+- 👁 Overwatch: press G (or the Overwatch button) to guard instead of
+  attacking — the amber zone is that warden's range, and the first foe
+  ending its move inside it is shot before it can strike (exact forecast
+  numbers; high ground and flank still count, min-range still applies).
+  Forecast cards also show the why-hit arithmetic line
+  (88 base − cover ± elevation + flank/slow = hit%), so a miss is never
+  a mystery.
 - Spotlight forecast: hovering a foe dims the board to attacker, target and
   flanking partner, with linked-attack arcs (① shot → ② chain → ③ counter)
   and a turn-forecast strip showing HP before → after — one clear moment,

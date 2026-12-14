@@ -153,10 +153,13 @@ export function dangerTiles(state) {
 export function forecast(state, attacker, defender) {
   const at = terrainAt(state, attacker.x, attacker.y), dt = terrainAt(state, defender.x, defender.y);
   const flank = flanker(state, attacker, defender);
+  const why = ['88 base'];
   let hit = 88 - dt.cover + (at.elev > dt.elev ? 12 : at.elev < dt.elev ? -8 : 0);
-  if (attacker.id === 'tavo' && at.elev >= 1) hit += 8;
-  if (defender.slow) hit += 10;
-  if (flank) hit += 10;
+  if (dt.cover) why.push(`-${dt.cover} cover`);
+  if (at.elev > dt.elev) why.push('+12 high'); else if (at.elev < dt.elev) why.push('-8 low');
+  if (attacker.id === 'tavo' && at.elev >= 1) { hit += 8; why.push('+8 perch'); }
+  if (defender.slow) { hit += 10; why.push('+10 slow'); }
+  if (flank) { hit += 10; why.push('+10 flank'); }
   hit = Math.max(35, Math.min(100, hit));
   let dmg = Math.max(1, attacker.atk - defender.def + (at.elev > dt.elev ? 2 : 0) + (flank ? 2 : 0));
   const notes = [], tags = [];
@@ -171,7 +174,7 @@ export function forecast(state, attacker, defender) {
   const canCounter = defender.hp - dmg > 0 && d >= lo && d <= hi;
   const counter = canCounter ? Math.max(1, Math.ceil((defender.atk - attacker.def) / 2)) : 0;
   const counterHit = canCounter ? Math.max(35, Math.min(100, 80 - at.cover)) : 0;
-  return { hit, dmg, counter, counterHit, lethal: dmg >= defender.hp + (defender.shield || 0), notes, tags, flank };
+  return { hit, dmg, counter, counterHit, lethal: dmg >= defender.hp + (defender.shield || 0), notes, tags, flank, why };
 }
 export function applyDamage(state, target, dmg, rng) {
   let left = dmg;
@@ -208,8 +211,37 @@ export function enemyIntent(state, enemy) {
   const steps = Math.max(0, dist(enemy, prey) - hi);
   return { label: '▸ hunts ' + prey.name + (steps ? ' · ' + steps : ''), target: prey, kind: 'hunt' };
 }
+// Overwatch: a warden who waits on guard fires once at the first foe that
+// ends its move inside their range — before that foe can attack. Exact
+// forecast numbers, so the amber zone on the board is a promise, not a guess.
+export function overwatchForecast(state, hero, foe) {
+  if (!hero.overwatch || hero.hp <= 0 || foe.hp <= 0) return null;
+  const [lo, hi] = attackRange(hero, state), d = dist(hero, foe);
+  return d >= lo && d <= hi ? forecast(state, hero, foe) : null;
+}
+export function resolveOverwatch(state, foe, rng, fx) {
+  const log = [];
+  for (const hero of state.units) {
+    if (hero.side !== 'hero') continue;
+    const f = overwatchForecast(state, hero, foe);
+    if (!f) continue;
+    hero.overwatch = false; hero.stats.overwatch = (hero.stats.overwatch || 0) + 1;
+    if (rng() * 100 < f.hit) {
+      applyDamage(state, foe, f.dmg, rng); hero.stats.dmg += f.dmg;
+      if (foe.hp <= 0) hero.stats.kills++;
+      fx.push({ x: foe.x, y: foe.y, text: `👁 -${f.dmg}`, color: '#b45309' });
+      log.push(`👁 Overwatch! ${hero.name} shoots ${foe.name} for ${f.dmg}${foe.hp <= 0 ? ' — down before it strikes!' : ''}`);
+    } else {
+      fx.push({ x: foe.x, y: foe.y, text: '👁 MISS', color: '#555' });
+      log.push(`👁 ${hero.name}'s overwatch shot misses ${foe.name} (${f.hit}% — ${f.why.join(', ')}).`);
+    }
+    if (foe.hp <= 0) break;
+  }
+  return log;
+}
 // One enemy activation: advance to best tile, attack if in range. Returns log lines.
-export function runEnemyActivation(state, enemy, rng, fx) {
+// onMoved (overwatch) runs after the move, before the attack.
+export function runEnemyActivation(state, enemy, rng, fx, onMoved) {
   const log = [], intent = enemyIntent(state, enemy);
   const target = intent.target;
   if (!target) return log;
@@ -224,6 +256,7 @@ export function runEnemyActivation(state, enemy, rng, fx) {
     if (score < bestScore) { bestScore = score; best = { x, y }; }
   }
   enemy.x = best.x; enemy.y = best.y;
+  if (onMoved) { log.push(...onMoved(enemy)); if (enemy.hp <= 0) { enemy.acted = true; return log; } }
   const heroes = state.units.filter(u => u.side === 'hero' && u.hp > 0);
   const inRange = heroes.filter(h => { const d = dist(enemy, h); return d >= enemy.range[0] && d <= enemy.range[1]; })
     .sort((a, b) => a.hp - b.hp);
