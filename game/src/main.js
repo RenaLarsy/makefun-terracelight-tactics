@@ -1,6 +1,6 @@
 // Terracelight Tactics — game state, input, audio and turn flow.
-import { MAPS, HERO_DEFS, ENEMY_DEFS, seededRng, dailySeed } from './data.js';
-import { reachableTiles, tilesInRange, forecast, applyDamage, pushUnit, runEnemyActivation, checkEnd, unitAt, dist, pathTo } from './engine.js';
+import { MAPS, HERO_DEFS, ENEMY_DEFS, seededRng, dailySeed, campaignLevel, XP_PER_LEVEL } from './data.js';
+import { reachableTiles, tilesInRange, forecast, applyDamage, pushUnit, runEnemyActivation, checkEnd, unitAt, dist, pathTo, floodTiles, besideSluice, geyserCross, densestHeroTile } from './engine.js';
 import { drawGame, TILE, BX, BY, BUTTONS } from './render.js';
 
 const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
@@ -16,31 +16,93 @@ function beep(freq, dur = .09, type = 'sine', gain = .05) {
 function makeUnit(def, side, x, y, diffIdx) {
   const bonus = side === 'enemy' ? diffIdx : 0;
   return { ...def, side, x, y, maxHp: def.hp + bonus * 4, hp: def.hp + bonus * 4,
-    atk: def.atk + bonus, acted: false, moved: false, shield: 0, slow: false, haste: false };
+    atk: def.atk + bonus, acted: false, moved: false, shield: 0, slow: false, haste: false,
+    stats: { dmg: 0, kills: 0, heals: 0, chains: 0 } };
 }
+// Campaign roster: XP, levels and cleared maps persist between maps, so a
+// warden who shines on the Salt Steps arrives stronger at the Matriarch.
+let campaign = { xp: {}, cleared: [] };
 function newGame(mapIdx, seed, diffIdx) {
   const map = MAPS[mapIdx];
   const units = [
-    ...HERO_DEFS.map((d, i) => makeUnit(d, 'hero', map.heroes[i][0], map.heroes[i][1], diffIdx)),
+    ...HERO_DEFS.map((d, i) => {
+      const u = makeUnit(d, 'hero', map.heroes[i][0], map.heroes[i][1], diffIdx);
+      u.xp = campaign.xp[d.id] || 0; u.level = campaignLevel(u.xp);
+      u.maxHp += (u.level - 1) * 4; u.hp = u.maxHp; u.atk += u.level - 1;
+      return u;
+    }),
     ...map.enemies.map(([kind, x, y], i) => ({ ...makeUnit(ENEMY_DEFS[kind], 'enemy', x, y, diffIdx),
-      id: kind, name: ENEMY_DEFS[kind].role + ' ' + (i + 1) })),
+      id: kind, name: ENEMY_DEFS[kind].role + (ENEMY_DEFS[kind].boss ? ' ♛' : ' ' + (i + 1)) })),
   ];
-  return { mapIdx, map, units, seed, rng: seededRng(seed), difficulty: DIFFS[diffIdx], diffIdx,
+  const st = { mapIdx, map, units, seed, rng: seededRng(seed), difficulty: DIFFS[diffIdx], diffIdx,
     round: 1, phase: 'player', selected: null, reach: null, attackTiles: null, path: null,
     cursor: { x: map.heroes[0][0], y: map.heroes[0][1] }, hoverUnit: null, fx: [], actionFx: null,
     log: [`${map.name}: ${map.objective}. Select a hero.`], help: false, result: null,
-    gateHp: 30, rescued: false, undoStack: [] };
+    gateHp: 30, rescued: false, undoStack: [], flooded: new Set(), floodRound: 0,
+    telegraph: [], campaign, campaignStart: JSON.stringify(campaign), levelUps: [] };
+  if (map.kind === 'boss') telegraphBossGeyser(st);
+  return st;
+}
+function awardExperience(hero, amount) {
+  const before = campaignLevel(campaign.xp[hero.id] || 0);
+  campaign.xp[hero.id] = (campaign.xp[hero.id] || 0) + amount;
+  hero.xp = campaign.xp[hero.id]; hero.level = campaignLevel(hero.xp);
+  if (hero.level > before) {
+    hero.maxHp += 4; hero.hp += 4; hero.atk += 1;
+    state.levelUps.push(`${hero.name} Lv${hero.level}`);
+    logFx(hero.x, hero.y - .6, `⬆ Lv${hero.level}!`, '#a4133c'); beep(1046, .18);
+    state.log.push(`${hero.name} levels up to Lv${hero.level} (+4 HP, +1 ATK) — kept for the next map!`);
+  }
+}
+// Boss geyser: mark the cross now, erupt it at the next enemy phase.
+function telegraphBossGeyser(st) {
+  const boss = st.units.find(u => u.boss && u.hp > 0), centre = densestHeroTile(st);
+  st.telegraph = boss && centre ? geyserCross(centre.x, centre.y) : [];
+  if (st.telegraph.length) st.log.push('♛ The Matriarch marks a geyser cross — move off the ⚠ tiles before the enemy phase!');
+}
+function resolveBossGeyser() {
+  if (!state.telegraph.length) return;
+  for (const p of state.telegraph) {
+    const u = unitAt(state, p.x, p.y);
+    if (u && u.side === 'hero') { applyDamage(state, u, 8, state.rng); logFx(p.x, p.y, '-8 GEYSER', '#9d0208'); }
+  }
+  state.log.push('🌋 The geyser cross erupts for 8 on every warden still standing in it!');
+  beep(90, .3, 'sawtooth', .07); state.telegraph = [];
+}
+// Sluice flood: a warden beside a lever/gate throws it once a round and the
+// dry pans by the channels go under water, battering foes caught there.
+function openSluiceFlood(hero) {
+  if (!hero || hero.side !== 'hero' || hero.acted) return;
+  if (!besideSluice(state, hero)) { state.log.push(`${hero.name} must stand beside a sluice lever ⚙ to flood the pans.`); return; }
+  if (state.floodRound === state.round) { state.log.push('The sluice is still surging — once a round.'); return; }
+  snapshot(); state.floodRound = state.round;
+  state.flooded = floodTiles(state);
+  let caught = 0;
+  for (const u of state.units) if (u.side === 'enemy' && u.hp > 0 && state.flooded.has(u.x + ',' + u.y)) {
+    applyDamage(state, u, 4, state.rng); u.slow = true; caught++;
+    logFx(u.x, u.y, '-4 FLOOD', '#0e7490');
+  }
+  state.actionFx = { kind: 'flood', from: { x: hero.x, y: hero.y }, to: { x: hero.x, y: hero.y } };
+  setTimeout(() => { state.actionFx = null; }, 1500);
+  beep(392, .2, 'triangle', .06);
+  state.log.push(`🌊 ${hero.name} throws the sluice lever — ${state.flooded.size} pans flood${caught ? `, ${caught} foe(s) battered + Slowed` : ''}!`);
+  hero.stats.dmg += caught * 4; awardExperience(hero, 4 + caught * 4);
+  finishHero(hero);
 }
 let state = newGame(0, dailySeed(), 1);
 function snapshot() {
   state.undoStack.push(JSON.stringify({ units: state.units, round: state.round, gateHp: state.gateHp,
-    rescued: state.rescued, log: state.log, result: state.result }));
+    rescued: state.rescued, log: state.log, result: state.result,
+    flooded: [...state.flooded], floodRound: state.floodRound, telegraph: state.telegraph,
+    levelUps: state.levelUps, campaign }));
   if (state.undoStack.length > 40) state.undoStack.shift();
 }
 function undo() {
   const raw = state.undoStack.pop(); if (!raw) return;
   const s = JSON.parse(raw);
-  Object.assign(state, s); state.selected = null; state.reach = null; state.attackTiles = null; state.fx = [];
+  campaign = s.campaign; state.campaign = campaign;
+  Object.assign(state, s); state.flooded = new Set(s.flooded || []);
+  state.selected = null; state.reach = null; state.attackTiles = null; state.fx = [];
   state.log.push('Undone — order rewound.'); beep(330);
 }
 function select(unit) {
@@ -58,11 +120,20 @@ function showAction(kind, from, to) {
   state.actionFx = { kind, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y } };
   setTimeout(() => { state.actionFx = null; }, 1500);
 }
+function settleResult() {
+  const end = checkEnd(state); if (!end || state.result) return;
+  state.result = end;
+  if (end === 'win') {
+    if (!campaign.cleared.includes(state.mapIdx)) campaign.cleared.push(state.mapIdx);
+    for (const h of state.units) if (h.side === 'hero' && h.hp > 0) awardExperience(h, 10);
+    state.log.push('☀ Map cleared — every standing warden gains 10 XP for the campaign.');
+  }
+}
 function finishHero(unit) {
   unit.acted = true; state.reach = null; state.attackTiles = null; state.path = null;
   const next = state.units.find(u => u.side === 'hero' && u.hp > 0 && !u.acted);
   if (next) select(next); else state.selected = unit;
-  const end = checkEnd(state); if (end) state.result = end;
+  settleResult();
 }
 function heroAttack(hero, foe) {
   snapshot();
@@ -79,6 +150,19 @@ function heroAttack(hero, foe) {
       else if (pushed === 'moved') extra += ' Shoved!';
     }
     state.log.push(`${hero.name} hits ${foe.name} for ${f.dmg}${foe.hp <= 0 ? ' — down!' : ''}${extra}`);
+    hero.stats.dmg += f.dmg; if (foe.hp <= 0) hero.stats.kills++;
+    awardExperience(hero, foe.hp <= 0 ? 14 : 6);
+    // Combo chain: the flanking warden follows through at half damage.
+    if (foe.hp > 0 && f.flank) {
+      const chain = Math.max(1, Math.ceil(f.dmg / 2));
+      applyDamage(state, foe, chain, state.rng);
+      f.flank.stats.dmg += chain; f.flank.stats.chains++;
+      if (foe.hp <= 0) f.flank.stats.kills++;
+      showAction('combo', f.flank, foe);
+      logFx(foe.x, foe.y - .7, `⚡ COMBO x2 -${chain}`, '#a4133c'); beep(880, .12, 'square', .05);
+      state.log.push(`⚡ Combo! ${f.flank.name} chain-strikes ${foe.name} for ${chain}${foe.hp <= 0 ? ' — down!' : ''}.`);
+      awardExperience(f.flank, foe.hp <= 0 ? 12 : 6);
+    }
     if (foe.hp > 0 && f.counter && state.rng() * 100 < f.counterHit) {
       applyDamage(state, hero, f.counter, state.rng);
       logFx(hero.x, hero.y, '-' + f.counter, '#7c2d12');
@@ -95,6 +179,7 @@ function heroAbilityOnAlly(hero, ally) {
   if (hero.id === 'orin') {
     showAction('mend', hero, ally);
     ally.hp = Math.min(ally.maxHp, ally.hp + 12); ally.shield += 6;
+    hero.stats.heals += 12; awardExperience(hero, 8);
     logFx(ally.x, ally.y, '+12 🛡6', '#15803d'); beep(880, .16);
     state.log.push(`Orin's lantern mends ${ally.name}: +12 HP, Shield 6.`);
     finishHero(hero);
@@ -114,25 +199,28 @@ function moveHero(hero, x, y) {
     state.rescued = true; logFx(x, y, '★ RESCUED', '#9a3412');
     state.log.push(`${hero.name} reaches Nia — rescued! Now rout the pack.`);
   } else state.log.push(`${hero.name} moves to the ${'salt steps'}. Strike a red foe or Wait.`);
-  const end = checkEnd(state); if (end) state.result = end;
+  settleResult();
 }
 function endTurn() {
   if (state.phase !== 'player' || state.result) return;
   snapshot();
   state.phase = 'enemy'; state.reach = null; state.attackTiles = null;
+  resolveBossGeyser();
   state.log.push('— Enemy phase: brine creatures follow their intent badges. —');
   beep(196, .2, 'sawtooth', .04);
   const foes = state.units.filter(u => u.side === 'enemy' && u.hp > 0).sort((a, b) => b.speed - a.speed);
   foes.forEach((foe, i) => setTimeout(() => {
     if (foe.hp > 0) state.log.push(...runEnemyActivation(state, foe, state.rng, state.fx));
     beep(150 + i * 30, .08, 'square', .03);
-    const end = checkEnd(state); if (end) state.result = end;
+    settleResult();
   }, 350 * (i + 1)));
   setTimeout(() => {
     state.round++; state.phase = 'player';
     for (const u of state.units) { u.acted = false; u.moved = false; if (u.side === 'hero') u.slow = false; }
     for (const u of state.units) if (u.side === 'enemy') u.slow = false;
-    const end = checkEnd(state); if (end) state.result = end;
+    settleResult();
+    if (state.flooded.size) { state.flooded = new Set(); state.log.push('The floodwater recedes from the salt pans.'); }
+    if (!state.result && state.map.kind === 'boss') telegraphBossGeyser(state);
     state.log.push(`Round ${state.round}: your turn, Wardens.`);
     const first = state.units.find(u => u.side === 'hero' && u.hp > 0);
     if (first) select(first);
@@ -154,6 +242,7 @@ function doButton(id) {
   else if (id === 'undo') undo();
   else if (id === 'wait' && state.selected?.side === 'hero') { snapshot(); state.log.push(`${state.selected.name} waits, kite high.`); finishHero(state.selected); }
   else if (id === 'help') state.help = !state.help;
+  else if (id === 'flood') openSluiceFlood(state.selected);
   else if (id === 'next') { state = newGame((state.mapIdx + 1) % MAPS.length, state.seed, state.diffIdx); select(state.units[0]); }
 }
 function canvasPos(ev) {
@@ -192,35 +281,43 @@ window.addEventListener('keydown', ev => {
   else if (k === 'w') doButton('wait');
   else if (k === 'h') state.help = !state.help;
   else if (k === 'n') doButton('next');
-  else if (k === 'r') { state = newGame(state.mapIdx, state.seed, state.diffIdx); select(state.units[0]); }
-  else if (k === 'd') { state = newGame(state.mapIdx, state.seed, (state.diffIdx + 1) % 3); select(state.units[0]); }
-  else if (['1','2','3'].includes(k)) { state = newGame(Number(k) - 1, state.seed, state.diffIdx); select(state.units[0]); }
+  else if (k === 'f') openSluiceFlood(state.selected);
+  else if (k === 'r') { campaign = JSON.parse(state.campaignStart); state = newGame(state.mapIdx, state.seed, state.diffIdx); select(state.units[0]); }
+  else if (k === 'd') { campaign = JSON.parse(state.campaignStart); state = newGame(state.mapIdx, state.seed, (state.diffIdx + 1) % 3); select(state.units[0]); }
+  else if (['1','2','3','4'].includes(k)) { state = newGame(Number(k) - 1, state.seed, state.diffIdx); select(state.units[0]); }
 });
 // Screenshot staging: ?shot=1..4 poses real mid-game states for the dossier.
+function stageCampaign(xp, cleared) { campaign = { xp, cleared }; }
 function stageShot(n) {
   const seed = Number(params.get('seed') || 20261213);
-  if (n === 1) { // Cover: Tavo's kite-shot mid-flight, Mira flanking the spitter
-    state = newGame(0, seed, 1);
-    const tavo = state.units[1]; tavo.x = 5; tavo.y = 4;
-    const spitter = state.units.find(u => u.id === 'spitter'); spitter.x = 8; spitter.y = 4; spitter.hp = 17;
-    state.units[0].x = 8; state.units[0].y = 5; // Mira pins the spitter: FLANK
-    state.units[2].x = 3; state.units[2].y = 6;
-    state.round = 3; select(tavo); state.hoverUnit = spitter; state.cursor = { x: 8, y: 4 };
-    state.actionFx = { kind: 'shot', from: { x: 5, y: 4 }, to: { x: 8, y: 4 } };
-    state.fx.push({ x: 8, y: 3.5, text: '-12', color: '#c1121f' });
-    state.log.push('High ground + Mira flanking: Tavo\'s kite-shot lands for 12!');
-  } else if (n === 2) { // Defend: Mira shoves the golem off the gate approach
+  if (n === 1) { // Cover: boss finale — geyser cross telegraphed, combo forecast
+    stageCampaign({ mira: 64, tavo: 66, sella: 34, orin: 31, paz: 37 }, [0, 1, 2]);
+    state = newGame(3, seed, 1); state.round = 4;
+    const tavo = state.units[1]; tavo.x = 6; tavo.y = 3;
+    const boss = state.units.find(u => u.boss); boss.x = 9; boss.y = 3; boss.hp = 41;
+    state.units[0].x = 9; state.units[0].y = 4; // Mira pins the Matriarch: FLANK + COMBO
+    state.units[2].x = 4; state.units[2].y = 3; state.units[3].x = 5; state.units[3].y = 6;
+    state.units[4].x = 7; state.units[4].y = 6;
+    state.telegraph = geyserCross(6, 5); // cross over Paz's cluster, erupts next phase
+    select(tavo); state.hoverUnit = boss; state.cursor = { x: 9, y: 3 };
+    state.actionFx = { kind: 'combo', from: { x: 9, y: 4 }, to: { x: 9, y: 3 } };
+    state.fx.push({ x: 9, y: 2.4, text: '⚡ COMBO x2 -7', color: '#a4133c' });
+    state.log.push('Lv3 Tavo + Mira flanking: kite-shot, then her chain-strike. Dodge the ⚠ geyser cross!');
+  } else if (n === 2) { // Defend: sluice flood just thrown, pans under water
+    stageCampaign({ mira: 36, tavo: 33, sella: 28, orin: 12, paz: 18 }, [0]);
     state = newGame(1, seed, 1); state.round = 4; state.gateHp = 21;
+    const sella = state.units[2]; sella.x = 3; sella.y = 4; // beside the lever at 3,4 row
+    state.flooded = floodTiles(state); state.floodRound = state.round;
+    const golem = state.units.find(u => u.id === 'golem'); golem.x = 7; golem.y = 4; golem.hp = 27; golem.slow = true;
     const mira = state.units[0]; mira.x = 6; mira.y = 4;
-    const golem = state.units.find(u => u.id === 'golem'); golem.x = 7; golem.y = 4; golem.hp = 31;
-    state.units[4].x = 7; state.units[4].y = 5; // Paz flanks the golem
-    state.units[1].x = 9; state.units[1].y = 5; // Tavo covers from the terrace
+    state.units[4].x = 7; state.units[4].y = 5; state.units[1].x = 9; state.units[1].y = 5;
     state.units[3].x = 4; state.units[3].y = 6; state.units[3].hp = 19; state.units[3].shield = 6;
     select(mira); state.hoverUnit = golem; state.cursor = { x: 7, y: 4 };
-    state.actionFx = { kind: 'shove', from: { x: 6, y: 4 }, to: { x: 7, y: 4 } };
-    state.fx.push({ x: 7.6, y: 3.5, text: 'SHOVED!', color: '#c1121f' });
-    state.log.push('Gate at 21 HP, round 4/6 — Mira shoves the golem back, Paz flanking!');
+    state.actionFx = { kind: 'flood', from: { x: 3, y: 4 }, to: { x: 7, y: 4 } };
+    state.fx.push({ x: 7.6, y: 3.4, text: '-4 FLOOD ❄', color: '#0e7490' });
+    state.log.push('Sella threw the sluice lever: pans flooded, golem battered + Slowed. Mira, shove it!');
   } else if (n === 3) { // Rescue: Orin's lantern mend lands on Tavo, Nia waiting
+    stageCampaign({ mira: 38, tavo: 35, sella: 30, orin: 33, paz: 21 }, [0, 1]);
     state = newGame(2, seed, 1); state.round = 5;
     const orin = state.units[3]; orin.x = 5; orin.y = 4;
     const tavo = state.units[1]; tavo.x = 7; tavo.y = 4; tavo.hp = 11; tavo.shield = 6;
@@ -229,17 +326,18 @@ function stageShot(n) {
     state.actionFx = { kind: 'mend', from: { x: 5, y: 4 }, to: { x: 7, y: 4 } };
     state.fx.push({ x: 7, y: 3.5, text: '+12 🛡6', color: '#15803d' });
     state.log.push('Nia waits ★ at Coral Shelf. Mend Tavo, then Paz drums Mira onward.');
-  } else if (n === 4) { // Late rout: Sella's surge wave carries the slowed eel
-    state = newGame(0, seed, 1); state.round = 6;
-    const sella = state.units[2]; sella.x = 6; sella.y = 5;
-    const eel = state.units.find(u => u.id === 'eel'); eel.x = 7; eel.y = 5; eel.hp = 9; eel.slow = true;
-    for (const u of state.units) if (u.side === 'enemy' && u !== eel && u.id !== 'golem') u.hp = 0;
-    const golem = state.units.find(u => u.id === 'golem'); golem.x = 9; golem.y = 5; golem.hp = 14;
-    state.units[0].x = 7; state.units[0].y = 6; state.units[1].x = 5; state.units[1].y = 4; // Mira flanks the eel
-    select(sella); state.hoverUnit = eel; state.cursor = { x: 7, y: 5 };
-    state.actionFx = { kind: 'surge', from: { x: 6, y: 5 }, to: { x: 7, y: 5 } };
-    state.fx.push({ x: 7, y: 4.5, text: '-9 SLOWED', color: '#6d28d9' });
-    state.log.push('Two foes left! Surge the slowed eel into the channel (+3 splash).');
+  } else if (n === 4) { // Victory debrief over the boss board: grade, MVP, XP
+    stageCampaign({ mira: 64, tavo: 66, sella: 34, orin: 31, paz: 37 }, [0, 1, 2, 3]);
+    state = newGame(3, seed, 1); state.round = 5; state.result = 'win';
+    const boss = state.units.find(u => u.boss); boss.hp = 0;
+    const stats = [[38, 2, 0, 2], [44, 3, 0, 1], [21, 1, 0, 0], [6, 0, 36, 0], [18, 1, 0, 1]];
+    state.units.filter(u => u.side === 'hero').forEach((h, i) => {
+      h.stats = { dmg: stats[i][0], kills: stats[i][1], heals: stats[i][2], chains: stats[i][3] };
+      h.x = 4 + i; h.y = 7;
+    });
+    state.levelUps = ['Mira Lv3', 'Sella Lv2'];
+    select(state.units[1]); state.hoverUnit = null;
+    state.log.push('The Matriarch sinks beneath the terraces. Campaign complete!');
   }
 }
 if (params.get('shot')) stageShot(Number(params.get('shot')));

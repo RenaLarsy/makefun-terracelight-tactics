@@ -9,7 +9,14 @@ export const TERRAIN = {
   'C': { name:'Coral Shelf', cost:1, cover:20, elev:1, color:'#ffb09a', edge:'#e0715a' },
   '#': { name:'Salt Wall', cost:99, cover:0, elev:3, color:'#e8e2d4', edge:'#9b8f78' },
   'G': { name:'Sluice Gate', cost:1, cover:10, elev:1, color:'#7dd3d8', edge:'#247f8c' },
+  'L': { name:'Sluice Lever', cost:1, cover:10, elev:1, color:'#a7e8e4', edge:'#0e7490' },
 };
+// Flooded salt: what a sluice lever turns dry pans beside a channel into.
+export const FLOODED = { name:'Flooded Salt', cost:2, cover:0, elev:0, color:'#22b8cf', edge:'#0e7490' };
+// Campaign: wardens keep XP and levels across all four maps. 30 XP a level,
+// cap Lv3; each level is +4 HP and +1 ATK, shown on the roster and name tags.
+export const XP_PER_LEVEL = 30, MAX_LEVEL = 3;
+export function campaignLevel(xp) { return Math.min(MAX_LEVEL, 1 + Math.floor((xp || 0) / XP_PER_LEVEL)); }
 export const HERO_DEFS = [
   { id:'mira', name:'Mira', role:'Spear Warden', glyph:'M', color:'#ff6b4a', dark:'#b83a22', hp:34, move:5, atk:11, def:4, range:[1,1], speed:7,
     ability:'Shove Spear', abilityText:'Push target 1 tile; +3 dmg if it hits a wall or channel.' },
@@ -28,6 +35,8 @@ export const ENEMY_DEFS = {
   golem:{ role:'Salt Golem', glyph:'g', color:'#6c757d', dark:'#343a40', hp:40, move:3, atk:13, def:6, range:[1,1], speed:2 },
   spitter:{ role:'Brine Spitter', glyph:'s', color:'#4361ee', dark:'#1b2a6b', hp:22, move:4, atk:10, def:2, range:[2,3], speed:5 },
   heron:{ role:'Slate Heron', glyph:'h', color:'#577590', dark:'#243b53', hp:23, move:7, atk:9, def:2, range:[1,1], speed:9 },
+  // Boss of map 4: telegraphs a salt-geyser cross a round ahead, then it erupts.
+  matriarch:{ role:'Brine Matriarch', glyph:'♛', color:'#2b4c7e', dark:'#0b1d33', hp:64, move:2, atk:14, def:5, range:[1,2], speed:6, boss:true },
 };
 export const MAPS = [
   { name:'1 · Dawn on the Salt Steps', objective:'ROUT — defeat all 6 brine creatures', kind:'rout', par:7,
@@ -35,7 +44,7 @@ export const MAPS = [
     heroes:[[1,7],[2,8],[0,6],[3,8],[1,5]],
     enemies:[['crab',9,1],['eel',10,3],['spitter',8,2],['heron',10,6],['crab',8,7],['golem',10,4]] },
   { name:'2 · Hold the Sluice Gate', objective:'DEFEND — keep the Sluice Gate alive 6 rounds', kind:'defend', par:6,
-    rows:['..TT....TT..','..T.~~~~.T..','....~GG~....','RR..~~~~..RR','....C..C....','..TT.##.TT..','..T..##..T..','....~~~~....','..RR....RR..'],
+    rows:['..TT....TT..','..T.~~~~.T..','....~GG~....','RR..~~~~..RR','...LC..CL...','..TT.##.TT..','..T..##..T..','....~~~~....','..RR....RR..'],
     heroes:[[4,4],[7,4],[5,3],[6,5],[3,5]],
     enemies:[['crab',0,0],['heron',11,0],['eel',0,8],['spitter',11,8],['golem',11,4],['eel',0,4],['crab',6,0]] },
   { name:'3 · Rescue at Coral Shelf', objective:'RESCUE — reach Nia (★) then rout the pack', kind:'rescue', par:8,
@@ -43,6 +52,10 @@ export const MAPS = [
     heroes:[[0,7],[1,8],[0,5],[2,8],[1,6]],
     enemies:[['heron',9,1],['spitter',10,3],['crab',8,5],['eel',10,7],['golem',9,4],['crab',7,2]],
     rescue:[10,0] },
+  { name:'4 · The Brine Matriarch', objective:'BOSS — defeat the ♛ Brine Matriarch!', kind:'boss', par:8,
+    rows:['TT...~~...TT','T.R..~~..R.T','..C..##..C..','....L~~L....','RR..~~~~..RR','....C..C....','..TT.##.TT..','.~~......~~.','..RR.TT.RR..'],
+    heroes:[[1,7],[2,8],[0,6],[3,8],[1,5]],
+    enemies:[['matriarch',9,3],['crab',8,5],['spitter',10,1],['eel',10,6],['heron',7,1]] },
 ];
 export function seededRng(seed) {
   let s = (seed >>> 0) || 1;

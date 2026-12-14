@@ -1,9 +1,47 @@
 // Tactics engine: movement flood-fill, combat forecast, status and enemy AI.
-import { COLS, ROWS, TERRAIN } from './data.js';
+import { COLS, ROWS, TERRAIN, FLOODED } from './data.js';
 export const key = (x, y) => x + ',' + y;
 export const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 export const inBounds = (x, y) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
-export function terrainAt(state, x, y) { return TERRAIN[state.map.rows[y][x]]; }
+export function terrainAt(state, x, y) {
+  if (state.flooded && state.flooded.has(key(x, y))) return FLOODED;
+  return TERRAIN[state.map.rows[y][x]];
+}
+// Sluice flood: dry salt pans touching a channel (or the lever/gate itself)
+// go under turquoise water — costlier to cross, and foes caught in it are
+// battered and Slowed. The board itself changes under the fight.
+export function floodTiles(state) {
+  const out = new Set();
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    if (state.map.rows[y][x] !== '.') continue;
+    const wet = [[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) =>
+      inBounds(x + dx, y + dy) && '~GL'.includes(state.map.rows[y + dy][x + dx]));
+    if (wet) out.add(key(x, y));
+  }
+  return out;
+}
+export function besideSluice(state, unit) {
+  return [[1,0],[-1,0],[0,1],[0,-1],[0,0]].some(([dx, dy]) =>
+    inBounds(unit.x + dx, unit.y + dy) && 'GL'.includes(state.map.rows[unit.y + dy][unit.x + dx]));
+}
+// Boss telegraph: the Matriarch marks a geyser cross (centre + arms to 2)
+// on the densest warden cluster. It erupts at the next enemy phase, so the
+// cross is a positioning puzzle you can read a full round ahead.
+export function geyserCross(cx, cy) {
+  const tiles = [];
+  for (let i = -2; i <= 2; i++) { tiles.push({ x: cx + i, y: cy }); if (i) tiles.push({ x: cx, y: cy + i }); }
+  return tiles.filter(p => inBounds(p.x, p.y));
+}
+export function densestHeroTile(state) {
+  const heroes = state.units.filter(u => u.side === 'hero' && u.hp > 0);
+  let best = heroes[0], bestScore = -1;
+  for (const h of heroes) {
+    const score = geyserCross(h.x, h.y)
+      .filter(p => heroes.some(o => o.x === p.x && o.y === p.y)).length;
+    if (score > bestScore) { bestScore = score; best = h; }
+  }
+  return best ? { x: best.x, y: best.y } : null;
+}
 export function unitAt(state, x, y) { return state.units.find(u => u.hp > 0 && u.x === x && u.y === y); }
 
 // Dijkstra over terrain costs; occupied tiles block, allies may be passed.
@@ -82,7 +120,8 @@ export function forecast(state, attacker, defender) {
   let dmg = Math.max(1, attacker.atk - defender.def + (at.elev > dt.elev ? 2 : 0) + (flank ? 2 : 0));
   const notes = [], tags = [];
   if (at.elev > dt.elev) { notes.push('High ground +12 hit, +2 dmg'); tags.push('▲ HIGH GROUND'); }
-  if (flank) { notes.push(`Flanked by ${flank.name} +10 hit, +2 dmg`); tags.push('⤨ FLANK +' + flank.name.toUpperCase()); }
+  if (flank) { notes.push(`Flanked by ${flank.name} +10 hit, +2 dmg`); tags.push('⤨ FLANK +' + flank.name.toUpperCase());
+    notes.push(`${flank.name} chain-strikes after the hit`); tags.push('⚡ COMBO x2'); }
   if (dt.cover) { notes.push(`${dt.name} cover -${dt.cover} hit`); tags.push('🌿 COVER -' + dt.cover); }
   if (defender.slow) tags.push('❄ SLOWED');
   if (attacker.id === 'mira') { notes.push('Shove: pushes 1 tile'); tags.push('➤ SHOVE'); }
@@ -111,6 +150,7 @@ export function pushUnit(state, target, from) {
 // hunt a named warden with the tiles still to close.
 export function enemyIntent(state, enemy) {
   const heroes = state.units.filter(u => u.side === 'hero' && u.hp > 0);
+  if (enemy.boss) return { label: '♛ GEYSER CROSS!', target: heroes[0] || null, kind: 'boss' };
   if (state.map.kind === 'defend' && (enemy.id === 'golem' || enemy.id === 'crab')) {
     const gate = { x: 5, y: 2, name: 'Sluice Gate' };
     const close = Math.abs(enemy.x - 5) + Math.abs(enemy.y - 2) <= 2;
@@ -173,6 +213,21 @@ export function checkEnd(state) {
     if (!foes.length) return 'win';
   }
   if (state.map.kind === 'rescue' && !state.rescued) return foes.length ? null : 'lose';
+  if (state.map.kind === 'boss') return foes.some(u => u.boss) ? null : 'win';
   if (!foes.length) return 'win';
   return null;
+}
+// Debrief maths: a letter grade from rounds vs par and wardens standing,
+// and the MVP from damage + kills + healing + combo chains this map.
+export function victoryGrade(state) {
+  if (state.result !== 'win') return '—';
+  const standing = state.units.filter(u => u.side === 'hero' && u.hp > 0).length;
+  const score = (state.map.par - state.round) + standing;
+  return score >= 6 ? 'S' : score >= 4 ? 'A' : score >= 2 ? 'B' : 'C';
+}
+export function mostValuableWarden(state) {
+  const heroes = state.units.filter(u => u.side === 'hero');
+  const worth = h => (h.stats?.dmg || 0) + (h.stats?.kills || 0) * 12 +
+    (h.stats?.heals || 0) + (h.stats?.chains || 0) * 6;
+  return [...heroes].sort((a, b) => worth(b) - worth(a))[0];
 }

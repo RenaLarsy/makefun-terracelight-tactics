@@ -1,21 +1,28 @@
 // Rendering: sunlit salt terraces, readable overlays, panels and unit silhouettes.
 import { COLS, ROWS, TERRAIN } from './data.js';
-import { terrainAt, enemyIntent, forecast, attackRange, dangerTiles } from './engine.js';
+import { terrainAt, enemyIntent, forecast, attackRange, dangerTiles, victoryGrade, mostValuableWarden } from './engine.js';
 export const TILE = 64, BX = 24, BY = 138;
 export const BUTTONS = [
   { id:'end', x:824, y:612, w:196, h:44, label:'▶ END TURN  (E)' },
   { id:'undo', x:1032, y:612, w:196, h:44, label:'↩ UNDO  (U)' },
-  { id:'wait', x:824, y:664, w:126, h:36, label:'Wait (W)' },
-  { id:'help', x:958, y:664, w:126, h:36, label:'Help (H)' },
-  { id:'next', x:1092, y:664, w:136, h:36, label:'Next map ▸' },
+  { id:'flood', x:824, y:664, w:150, h:36, label:'🌊 Flood sluice (F)' },
+  { id:'wait', x:982, y:664, w:78, h:36, label:'Wait' },
+  { id:'help', x:1068, y:664, w:78, h:36, label:'Help' },
+  { id:'next', x:1154, y:664, w:74, h:36, label:'Next ▸' },
 ];
 function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
 function text(c, s, x, y, size, color, weight = 'bold', align = 'left') {
   c.font = `${weight} ${size}px Verdana, sans-serif`; c.fillStyle = color; c.textAlign = align; c.textBaseline = 'middle'; c.fillText(s, x, y);
 }
 function drawTile(c, state, x, y, t) {
-  const px = BX + x * TILE, py = BY + y * TILE, ch = state.map.rows[y][x], ter = TERRAIN[ch];
+  const px = BX + x * TILE, py = BY + y * TILE, ch = state.map.rows[y][x];
+  const flooded = state.flooded && state.flooded.has(x + ',' + y);
+  const ter = flooded ? { color:'#22b8cf', edge:'#0e7490', elev:0 } : TERRAIN[ch];
   c.fillStyle = ter.color; c.fillRect(px, py, TILE, TILE);
+  if (flooded) { c.strokeStyle = '#e0fbff'; c.lineWidth = 3; c.beginPath();
+    c.moveTo(px + 6, py + 26); c.quadraticCurveTo(px + 32, py + 14, px + 58, py + 26); c.stroke();
+    c.strokeStyle = '#ffffff88'; c.lineWidth = 2; c.beginPath();
+    c.moveTo(px + 10, py + 46); c.quadraticCurveTo(px + 32, py + 36, px + 54, py + 46); c.stroke(); }
   c.strokeStyle = ter.edge; c.lineWidth = 1; c.strokeRect(px + .5, py + .5, TILE - 1, TILE - 1);
   const seed = (x * 37 + y * 91) % 5, seed2 = (x * 53 + y * 29) % 7;
   if (ch === '.') { // salt pan: crystal glints, hairline cracks, a kite shadow now and then
@@ -46,6 +53,7 @@ function drawTile(c, state, x, y, t) {
     c.moveTo(px + 20, py + 26); c.lineTo(px + 20, py + TILE - 6); c.moveTo(px + 44, py + 26); c.lineTo(px + 44, py + TILE - 6); c.stroke();
     c.fillStyle = '#ffffff88'; c.fillRect(px + 5, py + 8, TILE - 10, 5); }
   if (ch === 'G') drawGateTile(c, px, py, state, x, y);
+  if (ch === 'L') drawSluiceLever(c, px, py);
   if (ch === 'C') { c.fillStyle = '#ff8fa3'; c.beginPath(); c.arc(px + 20, py + 44, 8, 0, 7); c.arc(px + 42, py + 38, 10, 0, 7); c.fill();
     c.strokeStyle = '#e0715a'; c.lineWidth = 3; c.beginPath();
     c.moveTo(px + 46, py + 52); c.lineTo(px + 46, py + 34); c.moveTo(px + 46, py + 42); c.lineTo(px + 54, py + 34); c.stroke(); }
@@ -72,6 +80,27 @@ function drawGateTile(c, px, py, state, x, y) {
     c.fillStyle = '#17301f'; rr(c, px + 6, py - 15, w - 12, 17, 8); c.fill();
     c.strokeStyle = '#7dd3d8'; c.lineWidth = 1.5; c.stroke();
     text(c, '⚙ SLUICE GATE · ' + state.gateHp + '♥', px + w / 2, py - 6, 11.5, '#7dd3d8', 'bold', 'center');
+  }
+}
+// Sluice lever: a brass wheel on a teal housing — stand beside it, press F,
+// and the dry pans by the channels flood for a round.
+function drawSluiceLever(c, px, py) {
+  c.fillStyle = '#0e7490'; rr(c, px + 14, py + 22, 36, 34, 7); c.fill();
+  c.strokeStyle = '#cffafe'; c.lineWidth = 2; rr(c, px + 14, py + 22, 36, 34, 7); c.stroke();
+  c.strokeStyle = '#ffd23f'; c.lineWidth = 4; c.beginPath(); c.arc(px + 32, py + 30, 13, 0, 7); c.stroke();
+  c.beginPath(); c.moveTo(px + 19, py + 30); c.lineTo(px + 45, py + 30);
+  c.moveTo(px + 32, py + 17); c.lineTo(px + 32, py + 43); c.stroke();
+  c.fillStyle = '#17301f'; rr(c, px + 4, py + 2, 56, 16, 8); c.fill();
+  text(c, '⚙ LEVER · F', px + 32, py + 11, 10.5, '#7dd3d8', 'bold', 'center');
+}
+// Boss telegraph: striped ⚠ cross that erupts next enemy phase.
+function drawTelegraph(c, state) {
+  for (const p of state.telegraph || []) {
+    const px = BX + p.x * TILE, py = BY + p.y * TILE;
+    c.fillStyle = '#e6394655'; c.fillRect(px + 2, py + 2, TILE - 4, TILE - 4);
+    c.strokeStyle = '#9d0208'; c.lineWidth = 3; c.setLineDash([8, 5]);
+    c.strokeRect(px + 3, py + 3, TILE - 6, TILE - 6); c.setLineDash([]);
+    text(c, '⚠', px + 32, py + 14, 17, '#9d0208', 'bold', 'center');
   }
 }
 // Nia, the rescue target: a small warden with a star kite, ringed and tagged.
@@ -109,6 +138,11 @@ function bodyPath(c, u, cx, cy) {
   else if (u.id === 'golem') { c.moveTo(cx - 23*s, cy - 20*s); c.lineTo(cx + 23*s, cy - 20*s); c.lineTo(cx + 19*s, cy + 22*s); c.lineTo(cx - 19*s, cy + 22*s); }
   else if (u.id === 'spitter') { c.moveTo(cx - 8*s, cy - 24*s); c.quadraticCurveTo(cx + 22*s, cy - 16*s, cx + 18*s, cy + 8*s); c.quadraticCurveTo(cx + 14*s, cy + 22*s, cx - 10*s, cy + 20*s); c.quadraticCurveTo(cx - 24*s, cy, cx - 8*s, cy - 24*s); }
   else if (u.id === 'heron') { c.moveTo(cx - 16*s, cy + 20*s); c.quadraticCurveTo(cx - 14*s, cy - 2*s, cx - 2*s, cy - 6*s); c.quadraticCurveTo(cx + 2*s, cy - 24*s, cx + 12*s, cy - 26*s); c.lineTo(cx + 26*s, cy - 20*s); c.lineTo(cx + 11*s, cy - 14*s); c.quadraticCurveTo(cx + 16*s, cy + 6*s, cx + 14*s, cy + 20*s); }
+  else if (u.id === 'matriarch') { const b = 1.18; // boss: broad crowned mantle, fills her tile
+    c.moveTo(cx - 24*b, cy + 22*b); c.quadraticCurveTo(cx - 28*b, cy - 8*b, cx - 12*b, cy - 16*b);
+    c.lineTo(cx - 14*b, cy - 28*b); c.lineTo(cx - 5*b, cy - 19*b); c.lineTo(cx, cy - 30*b);
+    c.lineTo(cx + 5*b, cy - 19*b); c.lineTo(cx + 14*b, cy - 28*b); c.lineTo(cx + 12*b, cy - 16*b);
+    c.quadraticCurveTo(cx + 28*b, cy - 8*b, cx + 24*b, cy + 22*b); c.quadraticCurveTo(cx, cy + 14*b, cx - 24*b, cy + 22*b); }
   else { c.moveTo(cx, cy - 25*s); c.lineTo(cx + 19*s, cy + 20*s); c.lineTo(cx - 19*s, cy + 20*s); }
   c.closePath();
 }
@@ -174,6 +208,16 @@ function drawSilhouette(c, u, cx, cy) {
     c.moveTo(cx - 10, cy + 14); c.quadraticCurveTo(cx + 2, cy, cx + 10, cy + 12); c.stroke();
     c.fillStyle = '#fff'; c.beginPath(); c.arc(cx + 10, cy - 20, 3.5, 0, 7); c.fill();
     c.fillStyle = '#14213d'; c.beginPath(); c.arc(cx + 11, cy - 20, 1.8, 0, 7); c.fill();
+  } else if (u.id === 'matriarch') { // salt crown, geyser core, stern eyes
+    c.fillStyle = '#ffd23f'; c.beginPath();
+    c.moveTo(cx - 15, cy - 24); c.lineTo(cx - 8, cy - 34); c.lineTo(cx - 2, cy - 25);
+    c.lineTo(cx + 3, cy - 36); c.lineTo(cx + 8, cy - 25); c.lineTo(cx + 15, cy - 33); c.lineTo(cx + 14, cy - 20);
+    c.lineTo(cx - 14, cy - 20); c.closePath(); c.fill();
+    c.fillStyle = '#35c4c7'; c.beginPath(); c.arc(cx, cy + 8, 10, 0, 7); c.fill();
+    c.strokeStyle = '#e0fbff'; c.lineWidth = 3; c.beginPath();
+    c.moveTo(cx - 8, cy + 10); c.quadraticCurveTo(cx, cy, cx + 8, cy + 10); c.stroke();
+    c.fillStyle = '#ffe8a3'; c.beginPath(); c.arc(cx - 9, cy - 10, 3.5, 0, 7); c.arc(cx + 9, cy - 10, 3.5, 0, 7); c.fill();
+    text(c, '♛', cx + 24, cy - 24, 18, '#ffd23f', 'bold', 'center');
   }
   c.lineCap = 'butt';
 }
@@ -198,16 +242,17 @@ function drawUnit(c, state, u, t) {
     c.font = 'bold 11px Verdana, sans-serif';
     const w = Math.max(62, c.measureText(intent.label).width + 14);
     const cx = Math.max(BX + w / 2, Math.min(BX + COLS * TILE - w / 2, px + 32)); // never clip off-board
-    c.fillStyle = intent.kind === 'strike' ? '#9d0208' : intent.kind === 'gate' ? '#7c2d12' : '#1d3557';
+    c.fillStyle = intent.kind === 'boss' ? '#9d0208' : intent.kind === 'strike' ? '#9d0208' : intent.kind === 'gate' ? '#7c2d12' : '#1d3557';
     rr(c, cx - w / 2, py - 4, w, 17, 8); c.fill();
     c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
     text(c, intent.label, cx, py + 5, 11, '#ffe8a3', 'bold', 'center');
   } else { // hero name tag in their own colour
+    const tag = u.name + (u.level > 1 ? ' Lv' + u.level : '');
     c.font = 'bold 12px Verdana, sans-serif';
-    const w = c.measureText(u.name).width + 16;
+    const w = c.measureText(tag).width + 16;
     c.fillStyle = u.dark; rr(c, px + 32 - w / 2, py - 4, w, 17, 8); c.fill();
     c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
-    text(c, u.name, px + 32, py + 5, 12, '#ffffff', 'bold', 'center');
+    text(c, tag, px + 32, py + 5, 12, '#ffffff', 'bold', 'center');
   }
 }
 // The moment an ability lands: kite-shot arc, spear shove chevrons, sluice
@@ -237,6 +282,21 @@ function drawActionFx(c, fx) {
     c.fillStyle = '#ffffff'; for (let i = 0; i < 5; i++) { c.beginPath();
       c.arc(bx + 6 + i * 11, by - 12 - (i % 3) * 9, 4.5, 0, 7); c.fill(); }
     burst(c, bx + 34, by + 24, '#7dd3d8');
+  } else if (fx.kind === 'combo') { // flanker chain-strike: pink slash + lightning
+    c.strokeStyle = '#ef476f'; c.lineWidth = 6; c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2 + 18, (ay + by) / 2 - 14, bx, by); c.stroke();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2.5; c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2 + 18, (ay + by) / 2 - 14, bx, by); c.stroke();
+    text(c, '⚡', bx + 24, by - 26, 26, '#ffd23f', 'bold', 'center');
+    burst(c, bx, by, '#ef476f');
+  } else if (fx.kind === 'flood') { // sluice wave rolling across the pans
+    c.fillStyle = '#22b8cf99'; c.beginPath();
+    c.moveTo(ax - 30, ay + 30); c.quadraticCurveTo((ax + bx) / 2, ay - 44, bx + 40, by + 10);
+    c.quadraticCurveTo(bx + 44, by + 38, bx, by + 34); c.lineTo(ax - 30, ay + 30); c.closePath(); c.fill();
+    c.strokeStyle = '#e0fbff'; c.lineWidth = 5; c.beginPath();
+    c.moveTo(ax - 24, ay + 12); c.quadraticCurveTo((ax + bx) / 2, ay - 40, bx + 36, by); c.stroke();
+    c.fillStyle = '#ffffff'; for (let i = 0; i < 7; i++) { c.beginPath();
+      c.arc(ax + 20 + i * 34, ay - 8 - (i % 3) * 12, 5, 0, 7); c.fill(); }
   } else if (fx.kind === 'mend') { // lantern beam, rising motes, shield ring
     c.strokeStyle = '#ffd23f'; c.lineWidth = 7; c.globalAlpha = .55; c.beginPath();
     c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2, Math.min(ay, by) - 56, bx, by); c.stroke(); c.globalAlpha = 1;
@@ -257,6 +317,20 @@ function burst(c, x, y, color) {
     c.lineTo(x + Math.cos(a) * 22, y + Math.sin(a) * 22); }
   c.stroke();
 }
+// Campaign strip: four map pips (cleared ✓, current ringed) — the roster
+// and its levels carry from map to map, finale is the Matriarch.
+function drawCampaignStrip(c, state) {
+  const labels = ['1 Rout', '2 Defend', '3 Rescue', '4 ♛ Boss'];
+  text(c, 'CAMPAIGN', 824, 26, 12, '#7c2d12');
+  labels.forEach((label, i) => {
+    const x = 824 + i * 104, cleared = state.campaign?.cleared.includes(i), current = i === state.mapIdx;
+    c.fillStyle = cleared ? '#2a9d8f' : current ? '#e63946' : '#e5dcc8';
+    rr(c, x, 38, 96, 26, 13); c.fill();
+    c.strokeStyle = current ? '#7c2d12' : '#ffffff'; c.lineWidth = current ? 3 : 1.5; c.stroke();
+    text(c, (cleared ? '✓ ' : '') + label, x + 48, 52, 12.5, cleared || current ? '#fff' : '#6b5d45', 'bold', 'center');
+  });
+  text(c, 'XP + levels carry between maps', 824, 80, 11.5, '#7a6a4a', 'normal');
+}
 function panel(c, x, y, w, h, fill = '#fffaf0') {
   c.fillStyle = fill; rr(c, x, y, w, h, 14); c.fill(); c.strokeStyle = '#d9a441'; c.lineWidth = 2; c.stroke();
 }
@@ -274,6 +348,7 @@ export function drawGame(c, state, t = 0) {
   c.strokeStyle = '#ffd23f'; c.lineWidth = 2; c.stroke();
   text(c, '🎯 ' + state.map.objective, 590, 58, 16, '#ffe8a3', 'bold', 'center');
   text(c, `Round ${state.round}/${state.map.par} · ${state.phase === 'player' ? 'YOUR TURN' : 'ENEMY PHASE'} · ${state.difficulty} · seed ${state.seed}`, 590, 88, 14, '#6b4f1d', 'bold', 'center');
+  drawCampaignStrip(c, state);
   // Turn-order ribbon: heroes by name, foes by class, acted dimmed with a tick.
   const order = [...state.units].filter(u => u.hp > 0).sort((a, b) => b.speed - a.speed);
   text(c, 'TURN ORDER →', 24, 112, 12, '#7c2d12');
@@ -294,6 +369,7 @@ export function drawGame(c, state, t = 0) {
     c.fillStyle = '#7b2cbf3d'; c.beginPath();
     c.moveTo(px + 11, py + 4); c.lineTo(px + 18, py + 11); c.lineTo(px + 11, py + 18); c.lineTo(px + 4, py + 11); c.closePath(); c.fill();
   }
+  drawTelegraph(c, state); // boss geyser cross, under units but over terrain
   // Move range: a calm teal wash with a centre dot — terrain stays readable.
   if (state.reach) for (const k of state.reach.cost.keys()) {
     const [x, y] = k.split(',').map(Number);
@@ -338,20 +414,20 @@ export function drawGame(c, state, t = 0) {
     text(c, f.text, BX + f.x * TILE + 32, BY + f.y * TILE - 10, 21, f.color, 'bold', 'center');
   }
   // Legend under board
-  text(c, '● move   red outline = attack range   ◆ danger zone   ▲ high ground   🌿 reeds/coral = cover   badges = enemy intent', 24, 730, 13.5, '#5b4a2a', 'bold');
+  text(c, '● move   red = attack range   ◆ danger   ⚠ geyser cross   ⚙ lever+F = flood   ▲ high   🌿 cover   badges = intent', 24, 730, 13, '#5b4a2a', 'bold');
   text(c, state.log[state.log.length - 1] || '', 24, 758, 15, '#17301f', 'bold');
   text(c, state.log[state.log.length - 2] || '', 24, 782, 13, '#7a6a4a', 'normal');
   drawSidePanel(c, state);
   if (state.help) drawHelp(c);
-  if (state.result) drawResult(c, state);
+  if (state.result) drawDebrief(c, state);
 }
 function drawSidePanel(c, state) {
   panel(c, 808, 98, 448, 500);
   const u = state.selected || state.units.find(v => v.side === 'hero' && v.hp > 0);
   if (u) {
     drawSilhouette(c, u, 852, 142);
-    text(c, `${u.name} — ${u.role}`, 886, 128, 21, '#7c2d12');
-    text(c, `HP ${u.hp}/${u.maxHp}${u.shield ? '  🛡' + u.shield : ''} · Move ${u.move} · ATK ${u.atk} · DEF ${u.def} · Range ${attackRange(u, state).join('-')}`, 886, 154, 14, '#17301f');
+    text(c, `${u.name}${u.level ? ' Lv' + u.level : ''} — ${u.role}`, 886, 128, 21, '#7c2d12');
+    text(c, `HP ${u.hp}/${u.maxHp}${u.shield ? '  🛡' + u.shield : ''} · Move ${u.move} · ATK ${u.atk} · DEF ${u.def} · Range ${attackRange(u, state).join('-')}${u.xp !== undefined ? ' · XP ' + u.xp : ''}`, 886, 154, 13.5, '#17301f');
     const ter = terrainAt(state, u.x, u.y);
     text(c, `On ${ter.name} (elev ${ter.elev}, cover ${ter.cover})${u.slow ? ' · SLOWED' : ''}${u.acted ? ' · acted ✓' : ''}`, 824, 182, 14, '#0e7490', 'bold');
     c.fillStyle = '#fff0d6'; rr(c, 824, 196, 416, 58, 10); c.fill();
@@ -391,26 +467,27 @@ function drawSidePanel(c, state) {
     text(c, 'exact hit %, damage, counter and why.', 840, 344, 14, '#a7f3d0', 'normal');
   }
   // Roster mini-bars
-  text(c, 'KITE WARDENS', 824, 414, 13, '#7c2d12');
+  text(c, 'KITE WARDENS · campaign roster (Lv/XP kept)', 824, 414, 13, '#7c2d12');
   state.units.filter(v => v.side === 'hero').forEach((h, i) => {
     const y = 436 + i * 26;
     c.save(); c.translate(838, y); c.scale(.42, .42); drawSilhouette(c, h, 0, 0); c.restore();
-    text(c, h.name, 858, y, 14, '#17301f');
+    text(c, h.name + ' Lv' + (h.level || 1), 858, y, 13, '#17301f');
     c.fillStyle = '#e5dcc8'; rr(c, 920, y - 6, 150, 12, 6); c.fill();
     c.fillStyle = h.hp > 0 ? '#38b000' : '#999'; rr(c, 920, y - 6, 150 * Math.max(0, h.hp / h.maxHp), 12, 6); c.fill();
-    text(c, h.hp > 0 ? `${h.hp}/${h.maxHp}${h.acted ? ' ✓' : ''}` : 'DOWN', 1082, y, 13, '#17301f');
+    text(c, h.hp > 0 ? `${h.hp}/${h.maxHp}${h.acted ? ' ✓' : ''} · ${h.xp || 0}xp` : 'DOWN', 1082, y, 12.5, '#17301f');
   });
   const foes = state.units.filter(v => v.side === 'enemy' && v.hp > 0).length;
   text(c, state.map.kind === 'defend' ? `Enemies left ${foes} · Sluice Gate HP ${state.gateHp}/30` :
     state.map.kind === 'rescue' ? `Enemies left ${foes} · Nia ${state.rescued ? 'RESCUED ★' : 'waiting ★'}` :
+    state.map.kind === 'boss' ? `♛ Matriarch + ${foes - 1} minions · dodge the ⚠ cross` :
     `Enemies left ${foes} · rout them all`, 824, 578, 15, '#1d3557', 'bold');
   for (const b of BUTTONS) {
     c.fillStyle = b.id === 'end' ? '#e63946' : '#fff0d6'; rr(c, b.x, b.y, b.w, b.h, 12); c.fill();
     c.strokeStyle = '#b85e00'; c.lineWidth = 2; c.stroke();
     text(c, b.label, b.x + b.w / 2, b.y + b.h / 2, b.h > 40 ? 17 : 14, b.id === 'end' ? '#fff' : '#7c2d12', 'bold', 'center');
   }
-  text(c, 'Click hero → teal move → red foe strike', 1032, 722, 12, '#7a6a4a', 'bold', 'center');
-  text(c, 'Arrows+Enter · Tab hero · 1/2/3 map · D difficulty · R restart', 1032, 744, 11, '#7a6a4a', 'normal', 'center');
+  text(c, 'Click hero → teal move → red foe strike · F floods sluice', 1032, 722, 12, '#7a6a4a', 'bold', 'center');
+  text(c, 'Arrows+Enter · Tab hero · 1-4 map · D difficulty · R restart', 1032, 744, 11, '#7a6a4a', 'normal', 'center');
 }
 function wrap(c, s, x, y, w, size, color) {
   c.font = `${size}px Verdana, sans-serif`; c.fillStyle = color; c.textAlign = 'left';
@@ -427,21 +504,48 @@ function drawHelp(c) {
   const lines = [
     'Each round: move every hero once (teal tiles), then strike a foe in red ✕ range.',
     'Forecast is exact: cover, elevation, Slow and flanking change hit % — read the chips.',
-    'Pin a foe between two wardens to flank it (+10 hit, +2 dmg). Violet ◆ = enemy danger zone.',
+    'Pin a foe between two wardens: flank (+10 hit, +2 dmg), then the flanker chain-strikes (⚡ COMBO x2).',
     'Mira shoves foes into channels · Tavo shoots farther from high terraces.',
     'Sella surges water to push + Slow · Orin heals + shields · Paz drums an ally to act again.',
-    'Enemy badges show intent. Bait crabs from the gate; keep Tavo high, Orin behind reeds.',
+    'Stand beside a sluice lever ⚙ and press F: pans by channels flood, foes there take 4 + Slow.',
+    'Campaign: XP and levels carry across 4 maps. The ♛ Matriarch telegraphs a ⚠ geyser cross — step off it!',
     'Undo (U) rewinds your last order. End Turn (E) starts the enemy phase.',
-    'Maps: 1 Rout · 2 Defend the Sluice Gate 6 rounds · 3 Rescue Nia, then rout.',
+    'Maps: 1 Rout · 2 Defend the Gate · 3 Rescue Nia · 4 Boss. Debrief grades you S/A/B/C with an MVP.',
     'Keyboard: arrows move cursor, Enter select/confirm, Tab next hero, W wait, H help.',
     'Seeded daily map order; D cycles difficulty (enemy ATK/HP). Sound starts after first click.',
   ];
   lines.forEach((l, i) => text(c, l, 640, 214 + i * 44, 17, '#ffffff', 'normal', 'center'));
   text(c, 'Press H or click Help to close', 640, 640, 15, '#a7f3d0', 'bold', 'center');
 }
-function drawResult(c, state) {
-  c.fillStyle = state.result === 'win' ? '#14532dcc' : '#7f1d1dcc'; rr(c, 300, 250, 680, 280, 24); c.fill();
-  text(c, state.result === 'win' ? '☀ VICTORY ON THE SALT STEPS' : '🌊 THE BRINE PREVAILS', 640, 330, 34, '#fff', 'bold', 'center');
-  text(c, state.result === 'win' ? `Objective complete in ${state.round} rounds (par ${state.map.par}).` : 'The wardens retreat to the high terraces…', 640, 384, 18, '#ffe8a3', 'normal', 'center');
-  text(c, 'Press N for the next map · R to retry this map', 640, 440, 17, '#fff', 'bold', 'center');
+// Victory/defeat debrief: letter grade, MVP, per-warden damage/kills/heals,
+// level-ups earned, and where the campaign goes next.
+function drawDebrief(c, state) {
+  const win = state.result === 'win', grade = victoryGrade(state), mvp = mostValuableWarden(state);
+  c.fillStyle = '#17301f55'; c.fillRect(0, 0, 1280, 800);
+  c.fillStyle = win ? '#14532df2' : '#7f1d1df2'; rr(c, 290, 168, 700, 470, 24); c.fill();
+  c.strokeStyle = '#ffd23f'; c.lineWidth = 3; c.stroke();
+  text(c, win ? '☀ VICTORY ON THE SALT STEPS' : '🌊 THE BRINE PREVAILS', 640, 212, 32, '#fff', 'bold', 'center');
+  text(c, win ? `${state.map.name} cleared in ${state.round} rounds (par ${state.map.par})`
+              : 'The wardens retreat to the high terraces…', 640, 248, 16, '#ffe8a3', 'normal', 'center');
+  if (win) { // big grade medallion
+    c.fillStyle = '#ffd23f'; c.beginPath(); c.arc(410, 330, 52, 0, 7); c.fill();
+    c.strokeStyle = '#fff'; c.lineWidth = 4; c.stroke();
+    text(c, grade, 410, 322, 56, '#7c2d12', 'bold', 'center');
+    text(c, 'GRADE', 410, 362, 13, '#7c2d12', 'bold', 'center');
+  }
+  text(c, `★ MVP — ${mvp.name} Lv${mvp.level || 1} (${mvp.role})`, win ? 700 : 640, 306, 21, '#ffe8a3', 'bold', 'center');
+  text(c, `${mvp.stats.dmg} damage · ${mvp.stats.kills} kills · ${mvp.stats.heals} healed · ${mvp.stats.chains} combo chains`,
+    win ? 700 : 640, 336, 14.5, '#ffffff', 'normal', 'center');
+  state.units.filter(u => u.side === 'hero').forEach((h, i) => {
+    const y = 386 + i * 34;
+    c.save(); c.translate(392, y); c.scale(.5, .5); drawSilhouette(c, h, 0, 0); c.restore();
+    text(c, `${h.name} Lv${h.level || 1}`, 424, y, 15, '#ffffff');
+    text(c, `⚔ ${h.stats.dmg} dmg · ☠ ${h.stats.kills} · ✚ ${h.stats.heals} heal · ⚡ ${h.stats.chains} combo · ${h.xp || 0} XP`,
+      560, y, 14, '#d9f99d');
+  });
+  const ups = state.levelUps?.length ? '⬆ Level-ups: ' + [...new Set(state.levelUps)].join(', ') + ' — kept next map'
+                                     : 'Standing wardens +10 XP, kept for the next map';
+  text(c, ups, 640, 572, 15, '#a7f3d0', 'bold', 'center');
+  text(c, win && state.mapIdx < 3 ? 'Press N for the next campaign map · R to replay for a better grade'
+                                  : 'Press N for the next map · R to retry', 640, 604, 15, '#fff', 'bold', 'center');
 }
