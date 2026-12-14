@@ -300,9 +300,7 @@ function stageShot(n) {
     state.units[4].x = 7; state.units[4].y = 6;
     state.telegraph = geyserCross(6, 5); // cross over Paz's cluster, erupts next phase
     select(tavo); state.hoverUnit = boss; state.cursor = { x: 9, y: 3 };
-    state.actionFx = { kind: 'combo', from: { x: 9, y: 4 }, to: { x: 9, y: 3 } };
-    state.fx.push({ x: 9, y: 2.4, text: '⚡ COMBO x2 -7', color: '#a4133c' });
-    state.log.push('Lv3 Tavo + Mira flanking: kite-shot, then her chain-strike. Dodge the ⚠ geyser cross!');
+    state.log.push('Spotlight: ① Tavo kite-shot → ② Mira chain-strike. Then step off the ⚠ geyser cross!');
   } else if (n === 2) { // Defend: sluice flood just thrown, pans under water
     stageCampaign({ mira: 36, tavo: 33, sella: 28, orin: 12, paz: 18 }, [0]);
     state = newGame(1, seed, 1); state.round = 4; state.gateHp = 21;

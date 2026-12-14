@@ -221,7 +221,8 @@ function drawSilhouette(c, u, cx, cy) {
   }
   c.lineCap = 'butt';
 }
-function drawUnit(c, state, u, t) {
+function drawUnit(c, state, u, t, dim = false, badge = true) {
+  if (dim) c.globalAlpha = .5;
   const px = BX + u.x * TILE, py = BY + u.y * TILE, bob = Math.sin(t / 500 + u.x) * 2;
   c.fillStyle = '#00000022'; c.beginPath(); c.ellipse(px + 32, py + 56, 22, 6, 0, 0, 7); c.fill();
   if (state.selected === u) { c.strokeStyle = '#ffffff'; c.lineWidth = 5; rr(c, px + 3, py + 3, TILE - 6, TILE - 6, 10); c.stroke();
@@ -237,6 +238,7 @@ function drawUnit(c, state, u, t) {
     text(c, '🛡' + u.shield, px + 19, py + 23, 11, '#e0f2fe', 'bold', 'center'); }
   if (u.slow) { c.fillStyle = '#6d28d9'; rr(c, px + 26, py + 14, 36, 16, 8); c.fill();
     text(c, '❄SLOW', px + 44, py + 23, 10, '#ede9fe', 'bold', 'center'); }
+  if (!badge) { c.globalAlpha = 1; return; }
   if (u.side === 'enemy') {
     const intent = enemyIntent(state, u);
     c.font = 'bold 11px Verdana, sans-serif';
@@ -254,6 +256,7 @@ function drawUnit(c, state, u, t) {
     c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
     text(c, tag, px + 32, py + 5, 12, '#ffffff', 'bold', 'center');
   }
+  c.globalAlpha = 1;
 }
 // The moment an ability lands: kite-shot arc, spear shove chevrons, sluice
 // surge wave, lantern mend beam. state.actionFx = {kind, from, to} in tiles.
@@ -334,6 +337,36 @@ function drawCampaignStrip(c, state) {
 function panel(c, x, y, w, h, fill = '#fffaf0') {
   c.fillStyle = fill; rr(c, x, y, w, h, 14); c.fill(); c.strokeStyle = '#d9a441'; c.lineWidth = 2; c.stroke();
 }
+
+// Spotlight forecast: hovering a foe dims everyone except attacker, target
+// and the flanking partner, so one clear linked-attack moment reads first.
+function spotlightOf(state) {
+  const sel = state.selected, hov = state.hoverUnit;
+  if (!sel || !hov || sel.side !== 'hero' || hov.side !== 'enemy' || state.result) return null;
+  const f = forecast(state, sel, hov);
+  return { sel, hov, f, cast: new Set([sel, hov, f.flank].filter(Boolean)) };
+}
+function drawSpotlightLinks(c, spot) {
+  const at = u => [BX + u.x * TILE + 32, BY + u.y * TILE + 28];
+  const [tx, ty] = at(spot.hov);
+  const link = (u, label, color, lift, dx = 0, dy = 0) => {
+    const [ax, ay] = at(u);
+    c.strokeStyle = '#ffffff'; c.lineWidth = 8; c.lineCap = 'round'; c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + tx) / 2, Math.min(ay, ty) - lift, tx, ty); c.stroke();
+    c.strokeStyle = color; c.lineWidth = 4; c.setLineDash([10, 6]); c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + tx) / 2, Math.min(ay, ty) - lift, tx, ty); c.stroke(); c.setLineDash([]);
+    const mx = (ax + tx) / 2 + dx, my = Math.min(ay, ty) - lift / 2 - 6 + dy;
+    c.font = 'bold 13px Verdana, sans-serif';
+    const w = c.measureText(label).width + 20;
+    c.fillStyle = color; rr(c, mx - w / 2, my - 13, w, 26, 13); c.fill();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.stroke();
+    text(c, label, mx, my + 1, 13, '#ffffff', 'bold', 'center');
+  };
+  link(spot.sel, `① ${spot.sel.name} ${spot.f.dmg}`, '#c1121f', 74);
+  if (spot.f.flank) link(spot.f.flank, `② ${spot.f.flank.name} chain ${Math.max(1, Math.ceil(spot.f.dmg / 2))}`, '#a4133c', 34, 86, 30);
+  c.strokeStyle = '#c1121f'; c.lineWidth = 4; c.beginPath(); c.arc(tx, ty + 2, 30, 0, 7); c.stroke();
+  c.lineCap = 'butt';
+}
 export function drawGame(c, state, t = 0) {
   const sky = c.createLinearGradient(0, 0, 0, 800); sky.addColorStop(0, '#ffe9b8'); sky.addColorStop(1, '#fff6dd');
   c.fillStyle = sky; c.fillRect(0, 0, 1280, 800);
@@ -363,22 +396,23 @@ export function drawGame(c, state, t = 0) {
   c.fillStyle = '#8a6a2f44'; rr(c, BX - 7, BY - 5, COLS * TILE + 14, ROWS * TILE + 16, 14); c.fill();
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) drawTile(c, state, x, y, t);
   c.strokeStyle = '#b85e00'; c.lineWidth = 3; rr(c, BX - 2, BY - 2, COLS * TILE + 4, ROWS * TILE + 4, 8); c.stroke();
+  const spot = spotlightOf(state);
   // Danger zone: faint violet diamonds where foes can strike next phase.
-  if (state.phase === 'player' && !state.result) for (const k of dangerTiles(state)) {
+  if (!spot && state.phase === 'player' && !state.result) for (const k of dangerTiles(state)) {
     const [x, y] = k.split(',').map(Number), px = BX + x * TILE, py = BY + y * TILE;
     c.fillStyle = '#7b2cbf3d'; c.beginPath();
     c.moveTo(px + 11, py + 4); c.lineTo(px + 18, py + 11); c.lineTo(px + 11, py + 18); c.lineTo(px + 4, py + 11); c.closePath(); c.fill();
   }
   drawTelegraph(c, state); // boss geyser cross, under units but over terrain
   // Move range: a calm teal wash with a centre dot — terrain stays readable.
-  if (state.reach) for (const k of state.reach.cost.keys()) {
+  if (!spot && state.reach) for (const k of state.reach.cost.keys()) {
     const [x, y] = k.split(',').map(Number);
     c.fillStyle = '#00a8a82e'; rr(c, BX + x * TILE + 3, BY + y * TILE + 3, TILE - 6, TILE - 6, 10); c.fill();
     c.fillStyle = '#006d77cc'; c.beginPath(); c.arc(BX + x * TILE + 32, BY + y * TILE + 32, 5, 0, 7); c.fill();
   }
   // Attack range: ONE perimeter around the whole zone, never a frame per tile.
   // Only tiles holding a foe get the ✕ target mark.
-  if (state.attackTiles && state.attackTiles.length) {
+  if (!spot && state.attackTiles && state.attackTiles.length) {
     const inZone = new Set(state.attackTiles.map(p => p.x + ',' + p.y));
     c.fillStyle = '#e6394614';
     for (const p of state.attackTiles) c.fillRect(BX + p.x * TILE, BY + p.y * TILE, TILE, TILE);
@@ -406,7 +440,9 @@ export function drawGame(c, state, t = 0) {
   // Cursor
   c.strokeStyle = '#17301f'; c.lineWidth = 3; rr(c, BX + state.cursor.x * TILE + 2, BY + state.cursor.y * TILE + 2, TILE - 4, TILE - 4, 10); c.stroke();
   if (state.actionFx) drawActionFx(c, state.actionFx); // behind units: never hides them
-  [...state.units].filter(u => u.hp > 0).sort((a, b) => a.y - b.y).forEach(u => drawUnit(c, state, u, t));
+  [...state.units].filter(u => u.hp > 0).sort((a, b) => a.y - b.y)
+    .forEach(u => drawUnit(c, state, u, t, !!spot && !spot.cast.has(u), !spot || spot.cast.has(u)));
+  if (spot) drawSpotlightLinks(c, spot);
   drawNiaBanner(c, state); // objective tag stays on top
   for (const f of state.fx) { // floating combat text with a white halo
     c.font = 'bold 21px Verdana, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -440,8 +476,13 @@ function drawSidePanel(c, state) {
   if (sel && hov && hov.side === 'enemy') {
     const f = forecast(state, sel, hov);
     text(c, `⚔ FORECAST  ${sel.name} → ${hov.name}`, 840, 288, 17, '#ffe8a3');
-    text(c, `${f.hit}% hit · ${f.dmg} damage${f.lethal ? ' · ☠ LETHAL' : ''}`, 840, 316, 20, '#ffffff');
-    text(c, f.counter ? `Counter: ${f.counterHit}% for ${f.counter} dmg` : 'No counter — safe shot', 840, 340, 15, '#a7f3d0');
+    text(c, `${f.hit}% hit · ${f.dmg} damage${f.lethal ? ' · ☠ LETHAL' : ''}`, 840, 314, 20, '#ffffff');
+    // Turn forecast: the whole exchange in order, HP before → after.
+    const chain = f.flank ? Math.max(1, Math.ceil(f.dmg / 2)) : 0;
+    const left = Math.max(0, hov.hp + (hov.shield || 0) - f.dmg - chain);
+    text(c, `① ${sel.name} -${f.dmg}` + (f.flank ? `  →  ② ${f.flank.name} chain -${chain}` : '') +
+      `  →  ${hov.name.split(' ')[0]} ${hov.hp}→${left} HP`, 840, 338, 14.5, '#ffe8a3');
+    text(c, f.counter ? `③ Counter: ${f.counterHit}% for ${f.counter} dmg` : '③ No counter — safe shot', 840, 358, 13.5, '#a7f3d0');
     // Modifier chips: why the numbers are what they are, at a glance.
     let chipX = 840;
     for (const tag of (f.tags.length ? f.tags : ['OPEN GROUND'])) {
@@ -449,8 +490,8 @@ function drawSidePanel(c, state) {
       const w = c.measureText(tag).width + 16;
       if (chipX + w > 1232) break;
       c.fillStyle = tag.includes('FLANK') ? '#a4133c' : tag.includes('COVER') ? '#2f7d32' : '#0e7490';
-      rr(c, chipX, 356, w, 22, 11); c.fill();
-      text(c, tag, chipX + w / 2, 368, 11, '#ffffff', 'bold', 'center');
+      rr(c, chipX, 366, w, 20, 10); c.fill();
+      text(c, tag, chipX + w / 2, 377, 11, '#ffffff', 'bold', 'center');
       chipX += w + 8;
     }
   } else if (sel && hov && hov.side === 'hero' && sel.id === 'orin') {
@@ -503,7 +544,7 @@ function drawHelp(c) {
   text(c, 'HOW TO PLAY — Kite Wardens', 640, 162, 28, '#ffe8a3', 'bold', 'center');
   const lines = [
     'Each round: move every hero once (teal tiles), then strike a foe in red ✕ range.',
-    'Forecast is exact: cover, elevation, Slow and flanking change hit % — read the chips.',
+    'Hover a foe: spotlight dims the board to attacker, target and flanker — ① shot, ② chain, ③ counter.',
     'Pin a foe between two wardens: flank (+10 hit, +2 dmg), then the flanker chain-strikes (⚡ COMBO x2).',
     'Mira shoves foes into channels · Tavo shoots farther from high terraces.',
     'Sella surges water to push + Slow · Orin heals + shields · Paz drums an ally to act again.',

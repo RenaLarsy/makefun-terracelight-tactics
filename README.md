@@ -20,7 +20,10 @@ haste drummer) against slate-blue brine creatures across turquoise channels.
   (Lv2/Lv3, +HP/+ATK) between maps. Maps: rout, defend the Sluice Gate,
   rescue Nia, and a boss finale against the Brine Matriarch, who telegraphs
   a geyser cross a round before it erupts.
-- Combo chains (the flanking warden chain-strikes), sluice levers that flood
+- Spotlight forecast: hovering a foe dims the board to attacker, target and
+  flanking partner, with linked-attack arcs (① shot → ② chain → ③ counter)
+  and a turn-forecast strip showing HP before → after — one clear moment,
+  no overlay clutter. Combo chains (the flanking warden chain-strikes), sluice levers that flood
   the salt pans beside channels (terrain changes mid-fight), and a victory
   debrief with an S/A/B/C grade, MVP and per-warden damage/kills/heals.
 - Keyboard + mouse, seeded daily, 3 difficulties, WebAudio feedback.
