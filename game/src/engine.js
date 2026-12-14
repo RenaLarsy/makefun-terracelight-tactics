@@ -1,11 +1,52 @@
 // Tactics engine: movement flood-fill, combat forecast, status and enemy AI.
-import { COLS, ROWS, TERRAIN, FLOODED } from './data.js';
+import { COLS, ROWS, TERRAIN, FLOODED, CRACKED, CRYSTAL_CHAIN_RANGE, CRYSTAL_DMG, CRYSTAL_CHAIN_DMG, CRYSTAL_FRIENDLY_DMG } from './data.js';
 export const key = (x, y) => x + ',' + y;
 export const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 export const inBounds = (x, y) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
 export function terrainAt(state, x, y) {
+  if (state.shattered && state.shattered.has(key(x, y))) return CRACKED;
   if (state.flooded && state.flooded.has(key(x, y))) return FLOODED;
   return TERRAIN[state.map.rows[y][x]];
+}
+// Salt crystals: whole crystals still standing on this map.
+export function crystalTiles(state) {
+  const out = [];
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++)
+    if (state.map.rows[y][x] === 'K' && !(state.shattered && state.shattered.has(key(x, y)))) out.push({ x, y });
+  return out;
+}
+export function crystalAt(state, x, y) {
+  return state.map.rows[y]?.[x] === 'K' && !(state.shattered && state.shattered.has(key(x, y))) ? { x, y } : null;
+}
+// Resonance forecast: shattering one crystal cracks every whole crystal
+// within chain range of an already-cracking one (breadth-first, so the
+// order shown is the order they burst). Shards rake units standing beside
+// a bursting crystal — foes hard, wardens lightly. Exact, like forecast().
+export function crystalForecast(state, start) {
+  const whole = crystalTiles(state), chain = [], seen = new Set([key(start.x, start.y)]);
+  const queue = [{ x: start.x, y: start.y, depth: 0 }];
+  while (queue.length) {
+    const cur = queue.shift(); chain.push(cur);
+    for (const k of whole) {
+      if (seen.has(key(k.x, k.y))) continue;
+      if (Math.abs(k.x - cur.x) + Math.abs(k.y - cur.y) <= CRYSTAL_CHAIN_RANGE) {
+        seen.add(key(k.x, k.y)); queue.push({ x: k.x, y: k.y, depth: cur.depth + 1 });
+      }
+    }
+  }
+  const victims = new Map();
+  for (const c of chain) {
+    const dmg = c.depth === 0 ? CRYSTAL_DMG : CRYSTAL_CHAIN_DMG;
+    for (const u of state.units) {
+      if (u.hp <= 0) continue;
+      if (Math.max(Math.abs(u.x - c.x), Math.abs(u.y - c.y)) <= 1) {
+        const hit = u.side === 'enemy' ? dmg : CRYSTAL_FRIENDLY_DMG;
+        const prev = victims.get(u);
+        if (!prev || hit > prev.dmg) victims.set(u, { unit: u, dmg: hit, from: c });
+      }
+    }
+  }
+  return { chain, victims: [...victims.values()] };
 }
 // Sluice flood: dry salt pans touching a channel (or the lever/gate itself)
 // go under turquoise water — costlier to cross, and foes caught in it are
@@ -85,7 +126,7 @@ export function tilesInRange(state, unit, from = unit) {
   const [lo, hi] = attackRange(unit, state), out = [];
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
     const d = Math.abs(x - from.x) + Math.abs(y - from.y);
-    if (d >= lo && d <= hi && terrainAt(state, x, y).cost < 99) out.push({ x, y });
+    if (d >= lo && d <= hi && (terrainAt(state, x, y).cost < 99 || crystalAt(state, x, y))) out.push({ x, y });
   }
   return out;
 }
@@ -141,6 +182,7 @@ export function applyDamage(state, target, dmg, rng) {
 export function pushUnit(state, target, from) {
   const dx = Math.sign(target.x - from.x), dy = Math.sign(target.y - from.y);
   const nx = target.x + dx, ny = target.y + dy;
+  if (inBounds(nx, ny) && crystalAt(state, nx, ny)) return 'crystal:' + nx + ',' + ny;
   if (!inBounds(nx, ny) || terrainAt(state, nx, ny).cost >= 99 || unitAt(state, nx, ny)) return 'blocked';
   target.x = nx; target.y = ny;
   return state.map.rows[ny][nx] === '~' ? 'channel' : 'moved';
@@ -228,6 +270,6 @@ export function victoryGrade(state) {
 export function mostValuableWarden(state) {
   const heroes = state.units.filter(u => u.side === 'hero');
   const worth = h => (h.stats?.dmg || 0) + (h.stats?.kills || 0) * 12 +
-    (h.stats?.heals || 0) + (h.stats?.chains || 0) * 6;
+    (h.stats?.heals || 0) + (h.stats?.chains || 0) * 6 + (h.stats?.crystals || 0) * 5;
   return [...heroes].sort((a, b) => worth(b) - worth(a))[0];
 }

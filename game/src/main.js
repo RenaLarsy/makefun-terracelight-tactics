@@ -1,6 +1,6 @@
 // Terracelight Tactics — game state, input, audio and turn flow.
 import { MAPS, HERO_DEFS, ENEMY_DEFS, seededRng, dailySeed, campaignLevel, XP_PER_LEVEL } from './data.js';
-import { reachableTiles, tilesInRange, forecast, applyDamage, pushUnit, runEnemyActivation, checkEnd, unitAt, dist, pathTo, floodTiles, besideSluice, geyserCross, densestHeroTile } from './engine.js';
+import { reachableTiles, tilesInRange, forecast, applyDamage, pushUnit, runEnemyActivation, checkEnd, unitAt, dist, pathTo, floodTiles, besideSluice, geyserCross, densestHeroTile, crystalAt, crystalForecast } from './engine.js';
 import { drawGame, TILE, BX, BY, BUTTONS } from './render.js';
 
 const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
@@ -17,7 +17,7 @@ function makeUnit(def, side, x, y, diffIdx) {
   const bonus = side === 'enemy' ? diffIdx : 0;
   return { ...def, side, x, y, maxHp: def.hp + bonus * 4, hp: def.hp + bonus * 4,
     atk: def.atk + bonus, acted: false, moved: false, shield: 0, slow: false, haste: false,
-    stats: { dmg: 0, kills: 0, heals: 0, chains: 0 } };
+    stats: { dmg: 0, kills: 0, heals: 0, chains: 0, crystals: 0 } };
 }
 // Campaign roster: XP, levels and cleared maps persist between maps, so a
 // warden who shines on the Salt Steps arrives stronger at the Matriarch.
@@ -36,9 +36,10 @@ function newGame(mapIdx, seed, diffIdx) {
   ];
   const st = { mapIdx, map, units, seed, rng: seededRng(seed), difficulty: DIFFS[diffIdx], diffIdx,
     round: 1, phase: 'player', selected: null, reach: null, attackTiles: null, path: null,
-    cursor: { x: map.heroes[0][0], y: map.heroes[0][1] }, hoverUnit: null, fx: [], actionFx: null,
-    log: [`${map.name}: ${map.objective}. Select a hero.`], help: false, result: null,
+    cursor: { x: map.heroes[0][0], y: map.heroes[0][1] }, hoverUnit: null, hoverCrystal: null, fx: [], actionFx: null,
+    log: [`${map.name}: ${map.objective}. Select a hero — ◆ crystals shatter in chains!`], help: false, result: null,
     gateHp: 30, rescued: false, undoStack: [], flooded: new Set(), floodRound: 0,
+    shattered: new Set(), crystalsShattered: 0,
     telegraph: [], campaign, campaignStart: JSON.stringify(campaign), levelUps: [] };
   if (map.kind === 'boss') telegraphBossGeyser(st);
   return st;
@@ -89,11 +90,41 @@ function openSluiceFlood(hero) {
   hero.stats.dmg += caught * 4; awardExperience(hero, 4 + caught * 4);
   finishHero(hero);
 }
+// Salt crystal shatter: strike a ◆ crystal in range and the crack resonates
+// through every crystal near it, raking foes beside them. The forecast you
+// hovered is exactly what happens — chain order, victims, friendly shards.
+function resolveCrystalShatter(hero, tile) {
+  const { chain, victims } = crystalForecast(state, tile);
+  for (const c of chain) state.shattered.add(c.x + ',' + c.y);
+  state.crystalsShattered += chain.length;
+  hero.stats.crystals = (hero.stats.crystals || 0) + chain.length;
+  let foeDmg = 0, kills = 0;
+  for (const v of victims) {
+    applyDamage(state, v.unit, v.dmg, state.rng);
+    logFx(v.unit.x, v.unit.y, `◆ -${v.dmg}`, v.unit.side === 'enemy' ? '#7c3aed' : '#b45309');
+    if (v.unit.side === 'enemy') { foeDmg += v.dmg; if (v.unit.hp <= 0) kills++; }
+  }
+  hero.stats.dmg += foeDmg; hero.stats.kills += kills;
+  state.actionFx = { kind: 'shatter', from: { x: hero.x, y: hero.y }, to: { x: tile.x, y: tile.y }, chain };
+  setTimeout(() => { state.actionFx = null; }, 1600);
+  beep(1568, .16, 'triangle', .06); beep(2093, .22, 'sine', .05);
+  const names = victims.filter(v => v.unit.side === 'enemy')
+    .map(v => `${v.unit.name.split(' ').filter(w=>!/^[0-9♛]$/.test(w)).pop()} -${v.dmg}${v.unit.hp <= 0 ? ' ☠' : ''}`).join(', ');
+  state.log.push(`◆ ${hero.name} shatters ${chain.length} crystal${chain.length > 1 ? 's in a resonance chain' : ''}! ${names || 'Shards fly — no foe beside them.'} Cracked salt = cover now.`);
+  awardExperience(hero, 4 + chain.length * 3 + kills * 8);
+  return chain.length;
+}
+function heroShatter(hero, tile) {
+  snapshot();
+  resolveCrystalShatter(hero, tile);
+  finishHero(hero);
+}
 let state = newGame(0, dailySeed(), 1);
 function snapshot() {
   state.undoStack.push(JSON.stringify({ units: state.units, round: state.round, gateHp: state.gateHp,
     rescued: state.rescued, log: state.log, result: state.result,
     flooded: [...state.flooded], floodRound: state.floodRound, telegraph: state.telegraph,
+    shattered: [...state.shattered], crystalsShattered: state.crystalsShattered,
     levelUps: state.levelUps, campaign }));
   if (state.undoStack.length > 40) state.undoStack.shift();
 }
@@ -101,7 +132,7 @@ function undo() {
   const raw = state.undoStack.pop(); if (!raw) return;
   const s = JSON.parse(raw);
   campaign = s.campaign; state.campaign = campaign;
-  Object.assign(state, s); state.flooded = new Set(s.flooded || []);
+  Object.assign(state, s); state.flooded = new Set(s.flooded || []); state.shattered = new Set(s.shattered || []);
   state.selected = null; state.reach = null; state.attackTiles = null; state.fx = [];
   state.log.push('Undone — order rewound.'); beep(330);
 }
@@ -147,6 +178,11 @@ function heroAttack(hero, foe) {
       const pushed = pushUnit(state, foe, hero);
       if (hero.id === 'sella') { foe.slow = true; extra = ' Slowed!'; }
       if (pushed === 'channel') { applyDamage(state, foe, 3, state.rng); extra += ' Channel splash +3!'; }
+      else if (pushed.startsWith('crystal:')) {
+        const [cx, cy] = pushed.slice(8).split(',').map(Number);
+        extra += ' Slammed into a ◆ crystal — it shatters!';
+        resolveCrystalShatter(hero, { x: cx, y: cy });
+      }
       else if (pushed === 'moved') extra += ' Shoved!';
     }
     state.log.push(`${hero.name} hits ${foe.name} for ${f.dmg}${foe.hp <= 0 ? ' — down!' : ''}${extra}`);
@@ -232,6 +268,10 @@ function handleTile(x, y) {
   if (state.phase !== 'player' || state.result) { if (clicked) select(clicked); return; }
   if (sel && sel.side === 'hero' && !sel.acted && clicked && clicked.side === 'enemy' &&
       state.attackTiles?.some(p => p.x === x && p.y === y)) return heroAttack(sel, clicked);
+  const crystal = crystalAt(state, x, y);
+  if (sel && sel.side === 'hero' && !sel.acted && crystal &&
+      state.attackTiles?.some(p => p.x === x && p.y === y)) return heroShatter(sel, crystal);
+  if (crystal) { state.hoverCrystal = crystal; state.log.push('◆ Salt Crystal: strike it in red range — the crack resonates to crystals within 3, shards rake foes beside them (wardens -3).'); return; }
   if (sel && sel.side === 'hero' && !sel.acted && clicked && clicked.side === 'hero' &&
       (sel.id === 'orin' || sel.id === 'paz')) return heroAbilityOnAlly(sel, clicked);
   if (clicked) return select(clicked);
@@ -262,6 +302,7 @@ canvas.addEventListener('pointermove', ev => {
   const p = canvasPos(ev);
   const x = Math.floor((p.x - BX) / TILE), y = Math.floor((p.y - BY) / TILE);
   if (x >= 0 && x < 12 && y >= 0 && y < 9) { state.cursor = { x, y }; state.hoverUnit = unitAt(state, x, y) || null;
+    state.hoverCrystal = crystalAt(state, x, y);
     state.path = state.reach?.cost.has(x + ',' + y) ? pathTo(state.reach, x, y) : null; }
 });
 window.addEventListener('keydown', ev => {
@@ -271,6 +312,7 @@ window.addEventListener('keydown', ev => {
     state.cursor.x = Math.max(0, Math.min(11, state.cursor.x + (k === 'arrowright') - (k === 'arrowleft')));
     state.cursor.y = Math.max(0, Math.min(8, state.cursor.y + (k === 'arrowdown') - (k === 'arrowup')));
     state.hoverUnit = unitAt(state, state.cursor.x, state.cursor.y) || null;
+    state.hoverCrystal = crystalAt(state, state.cursor.x, state.cursor.y);
   }
   else if (k === 'enter' || k === ' ') { ev.preventDefault(); handleTile(state.cursor.x, state.cursor.y); }
   else if (k === 'tab') { ev.preventDefault();
@@ -290,17 +332,17 @@ window.addEventListener('keydown', ev => {
 function stageCampaign(xp, cleared) { campaign = { xp, cleared }; }
 function stageShot(n) {
   const seed = Number(params.get('seed') || 20261213);
-  if (n === 1) { // Cover: boss finale — geyser cross telegraphed, combo forecast
+  if (n === 1) { // Cover: boss finale — Tavo lines up a 3-crystal resonance chain
     stageCampaign({ mira: 64, tavo: 66, sella: 34, orin: 31, paz: 37 }, [0, 1, 2]);
     state = newGame(3, seed, 1); state.round = 4;
     const tavo = state.units[1]; tavo.x = 6; tavo.y = 3;
     const boss = state.units.find(u => u.boss); boss.x = 9; boss.y = 3; boss.hp = 41;
-    state.units[0].x = 9; state.units[0].y = 4; // Mira pins the Matriarch: FLANK + COMBO
+    state.units[0].x = 10; state.units[0].y = 4; // Mira pins the Matriarch from the east
     state.units[2].x = 4; state.units[2].y = 3; state.units[3].x = 5; state.units[3].y = 6;
-    state.units[4].x = 7; state.units[4].y = 6;
-    state.telegraph = geyserCross(6, 5); // cross over Paz's cluster, erupts next phase
-    select(tavo); state.hoverUnit = boss; state.cursor = { x: 9, y: 3 };
-    state.log.push('Spotlight: ① Tavo kite-shot → ② Mira chain-strike. Then step off the ⚠ geyser cross!');
+    state.units[4].x = 6; state.units[4].y = 7;
+    state.telegraph = geyserCross(4, 6); // cross erupts next phase — step off it
+    select(tavo); state.hoverUnit = null; state.hoverCrystal = { x: 8, y: 3 }; state.cursor = { x: 8, y: 3 };
+    state.log.push('◆ Resonance: Tavo shatters one crystal — the crack chains to 3, raking Matriarch, crab and eel!');
   } else if (n === 2) { // Defend: sluice flood just thrown, pans under water
     stageCampaign({ mira: 36, tavo: 33, sella: 28, orin: 12, paz: 18 }, [0]);
     state = newGame(1, seed, 1); state.round = 4; state.gateHp = 21;
@@ -328,9 +370,10 @@ function stageShot(n) {
     stageCampaign({ mira: 64, tavo: 66, sella: 34, orin: 31, paz: 37 }, [0, 1, 2, 3]);
     state = newGame(3, seed, 1); state.round = 5; state.result = 'win';
     const boss = state.units.find(u => u.boss); boss.hp = 0;
-    const stats = [[38, 2, 0, 2], [44, 3, 0, 1], [21, 1, 0, 0], [6, 0, 36, 0], [18, 1, 0, 1]];
+    const stats = [[38, 2, 0, 2, 1], [44, 3, 0, 1, 3], [21, 1, 0, 0, 0], [6, 0, 36, 0, 0], [18, 1, 0, 1, 0]];
+    state.crystalsShattered = 4;
     state.units.filter(u => u.side === 'hero').forEach((h, i) => {
-      h.stats = { dmg: stats[i][0], kills: stats[i][1], heals: stats[i][2], chains: stats[i][3] };
+      h.stats = { dmg: stats[i][0], kills: stats[i][1], heals: stats[i][2], chains: stats[i][3], crystals: stats[i][4] };
       h.x = 4 + i; h.y = 7;
     });
     state.levelUps = ['Mira Lv3', 'Sella Lv2'];

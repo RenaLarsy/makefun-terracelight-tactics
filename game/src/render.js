@@ -1,6 +1,6 @@
 // Rendering: sunlit salt terraces, readable overlays, panels and unit silhouettes.
 import { COLS, ROWS, TERRAIN } from './data.js';
-import { terrainAt, enemyIntent, forecast, attackRange, dangerTiles, victoryGrade, mostValuableWarden } from './engine.js';
+import { terrainAt, enemyIntent, forecast, attackRange, dangerTiles, victoryGrade, mostValuableWarden, crystalAt, crystalForecast } from './engine.js';
 export const TILE = 64, BX = 24, BY = 138;
 export const BUTTONS = [
   { id:'end', x:824, y:612, w:196, h:44, label:'▶ END TURN  (E)' },
@@ -52,12 +52,40 @@ function drawTile(c, state, x, y, t) {
     c.moveTo(px + 5, py + 26); c.lineTo(px + TILE - 5, py + 26); c.moveTo(px + 32, py + 8); c.lineTo(px + 32, py + 26);
     c.moveTo(px + 20, py + 26); c.lineTo(px + 20, py + TILE - 6); c.moveTo(px + 44, py + 26); c.lineTo(px + 44, py + TILE - 6); c.stroke();
     c.fillStyle = '#ffffff88'; c.fillRect(px + 5, py + 8, TILE - 10, 5); }
+  if (ch === 'K') drawCrystalTile(c, px, py, state, x, y);
   if (ch === 'G') drawGateTile(c, px, py, state, x, y);
   if (ch === 'L') drawSluiceLever(c, px, py);
   if (ch === 'C') { c.fillStyle = '#ff8fa3'; c.beginPath(); c.arc(px + 20, py + 44, 8, 0, 7); c.arc(px + 42, py + 38, 10, 0, 7); c.fill();
     c.strokeStyle = '#e0715a'; c.lineWidth = 3; c.beginPath();
     c.moveTo(px + 46, py + 52); c.lineTo(px + 46, py + 34); c.moveTo(px + 46, py + 42); c.lineTo(px + 54, py + 34); c.stroke(); }
   if (state.map.rescue && state.map.rescue[0] === x && state.map.rescue[1] === y && !state.rescued) drawNia(c, px, py, y);
+}
+// Salt crystal: a violet-cyan gem cluster begging to be shattered. Whole =
+// tall faceted shards with a ◆ SHATTER tag; shattered = low cracked salt
+// (cover 15) with shard stubs. Hovering one previews the resonance chain.
+function drawCrystalTile(c, px, py, state, x, y) {
+  if (state.shattered && state.shattered.has(x + ',' + y)) {
+    c.strokeStyle = '#a78bfa'; c.lineWidth = 2; c.beginPath();
+    c.moveTo(px + 8, py + 46); c.lineTo(px + 26, py + 34); c.lineTo(px + 40, py + 48); c.lineTo(px + 56, py + 36);
+    c.moveTo(px + 26, py + 34); c.lineTo(px + 32, py + 52); c.stroke();
+    c.fillStyle = '#c4b5fd'; c.beginPath();
+    c.moveTo(px + 20, py + 50); c.lineTo(px + 26, py + 38); c.lineTo(px + 32, py + 50); c.closePath(); c.fill();
+    c.beginPath(); c.moveTo(px + 40, py + 52); c.lineTo(px + 46, py + 42); c.lineTo(px + 52, py + 52); c.closePath(); c.fill();
+    text(c, '◆ cracked · cover', px + 32, py + 13, 10, '#6d28d9', 'bold', 'center');
+    return;
+  }
+  c.fillStyle = '#7c3aed33'; c.beginPath(); c.ellipse(px + 32, py + 54, 24, 7, 0, 0, 7); c.fill();
+  const shard = (cx, top, w, fill) => { c.fillStyle = fill; c.beginPath();
+    c.moveTo(cx, top); c.lineTo(cx + w, py + 54); c.lineTo(cx - w, py + 54); c.closePath(); c.fill();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.stroke(); };
+  shard(px + 18, py + 26, 10, '#67e8f9');
+  shard(px + 46, py + 30, 9, '#a78bfa');
+  shard(px + 32, py + 12, 13, '#22d3ee');
+  c.fillStyle = '#ecfeff'; c.beginPath(); // facet glint on the tall shard
+  c.moveTo(px + 32, py + 12); c.lineTo(px + 39, py + 40); c.lineTo(px + 32, py + 46); c.closePath(); c.fill();
+  c.fillStyle = '#4c1d95'; rr(c, px + 2, py + 1, 60, 16, 8); c.fill();
+  c.strokeStyle = '#ffffff'; c.lineWidth = 1.5; c.stroke();
+  text(c, '◆ SHATTER', px + 32, py + 10, 10.5, '#e9d5ff', 'bold', 'center');
 }
 // The Sluice Gate is the objective, so it reads as one: stone piers, a teal
 // sluice door with its wheel, water spilling under it, banner overhead.
@@ -300,6 +328,20 @@ function drawActionFx(c, fx) {
     c.moveTo(ax - 24, ay + 12); c.quadraticCurveTo((ax + bx) / 2, ay - 40, bx + 36, by); c.stroke();
     c.fillStyle = '#ffffff'; for (let i = 0; i < 7; i++) { c.beginPath();
       c.arc(ax + 20 + i * 34, ay - 8 - (i % 3) * 12, 5, 0, 7); c.fill(); }
+  } else if (fx.kind === 'shatter') { // resonance arcs crystal→crystal, shard bursts
+    c.strokeStyle = '#7c2d12'; c.lineWidth = 3.5; c.setLineDash([9, 6]); c.beginPath();
+    c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2, Math.min(ay, by) - 80, bx, by); c.stroke(); c.setLineDash([]);
+    const pts = (fx.chain || [{ x: fx.to.x, y: fx.to.y }]).map(p => [BX + p.x * TILE + 32, BY + p.y * TILE + 28]);
+    for (let i = 1; i < pts.length; i++) {
+      c.strokeStyle = '#ffffff'; c.lineWidth = 8; c.beginPath();
+      c.moveTo(pts[i - 1][0], pts[i - 1][1]);
+      c.quadraticCurveTo((pts[i - 1][0] + pts[i][0]) / 2, Math.min(pts[i - 1][1], pts[i][1]) - 56, pts[i][0], pts[i][1]); c.stroke();
+      c.strokeStyle = '#7c3aed'; c.lineWidth = 4.5; c.setLineDash([10, 6]); c.beginPath();
+      c.moveTo(pts[i - 1][0], pts[i - 1][1]);
+      c.quadraticCurveTo((pts[i - 1][0] + pts[i][0]) / 2, Math.min(pts[i - 1][1], pts[i][1]) - 56, pts[i][0], pts[i][1]); c.stroke(); c.setLineDash([]);
+    }
+    for (const [x2, y2] of pts) { burst(c, x2, y2, '#a78bfa'); burst(c, x2, y2 - 14, '#22d3ee'); }
+    text(c, '◆', bx + 26, by - 34, 28, '#7c3aed', 'bold', 'center');
   } else if (fx.kind === 'mend') { // lantern beam, rising motes, shield ring
     c.strokeStyle = '#ffd23f'; c.lineWidth = 7; c.globalAlpha = .55; c.beginPath();
     c.moveTo(ax, ay); c.quadraticCurveTo((ax + bx) / 2, Math.min(ay, by) - 56, bx, by); c.stroke(); c.globalAlpha = 1;
@@ -342,12 +384,52 @@ function panel(c, x, y, w, h, fill = '#fffaf0') {
 // and the flanking partner, so one clear linked-attack moment reads first.
 function spotlightOf(state) {
   const sel = state.selected, hov = state.hoverUnit;
-  if (!sel || !hov || sel.side !== 'hero' || hov.side !== 'enemy' || state.result) return null;
+  if (!sel || sel.side !== 'hero' || state.result) return null;
+  // Crystal spotlight: hovering a ◆ in range dims the board to the shooter,
+  // the resonance chain and everyone the shards will rake.
+  if (state.hoverCrystal && state.attackTiles?.some(p => p.x === state.hoverCrystal.x && p.y === state.hoverCrystal.y)) {
+    const cf = crystalForecast(state, state.hoverCrystal);
+    return { sel, crystal: state.hoverCrystal, cf,
+      cast: new Set([sel, ...cf.victims.map(v => v.unit)]) };
+  }
+  if (!hov || hov.side !== 'enemy') return null;
   const f = forecast(state, sel, hov);
   return { sel, hov, f, cast: new Set([sel, hov, f.flank].filter(Boolean)) };
 }
 function drawSpotlightLinks(c, spot) {
   const at = u => [BX + u.x * TILE + 32, BY + u.y * TILE + 28];
+  if (spot.crystal) { // resonance preview: ① shot, then ◆→◆ chain, victim tags
+    const [ax, ay] = at(spot.sel);
+    const pts = spot.cf.chain.map(p => [BX + p.x * TILE + 32, BY + p.y * TILE + 28]);
+    const arc = (x1, y1, x2, y2, color, lift) => {
+      c.strokeStyle = '#ffffff'; c.lineWidth = 8; c.lineCap = 'round'; c.beginPath();
+      c.moveTo(x1, y1); c.quadraticCurveTo((x1 + x2) / 2, Math.min(y1, y2) - lift, x2, y2); c.stroke();
+      c.strokeStyle = color; c.lineWidth = 4; c.setLineDash([10, 6]); c.beginPath();
+      c.moveTo(x1, y1); c.quadraticCurveTo((x1 + x2) / 2, Math.min(y1, y2) - lift, x2, y2); c.stroke(); c.setLineDash([]);
+    };
+    arc(ax, ay, pts[0][0], pts[0][1], '#c1121f', 74);
+    for (let i = 1; i < pts.length; i++) arc(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], '#7c3aed', 56);
+    const label = `① ${spot.sel.name} shatters ◆ → chain x${spot.cf.chain.length}`;
+    c.font = 'bold 14px Verdana, sans-serif';
+    const w = c.measureText(label).width + 22, mx = (ax + pts[0][0]) / 2, my = Math.min(ay, pts[0][1]) - 52;
+    c.fillStyle = '#4c1d95'; rr(c, mx - w / 2, my - 14, w, 28, 14); c.fill();
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.stroke();
+    text(c, label, mx, my + 1, 14, '#ffffff', 'bold', 'center');
+    for (const [x2, y2] of pts) { c.strokeStyle = '#7c3aed'; c.lineWidth = 4;
+      c.beginPath(); c.arc(x2, y2, 30, 0, 7); c.stroke(); }
+    for (const v of spot.cf.victims) {
+      const [vx, vy] = at(v.unit);
+      const tag = `◆ -${v.dmg}${v.unit.hp - v.dmg <= 0 ? ' ☠' : ''}`;
+      c.font = 'bold 13px Verdana, sans-serif';
+      const tw = c.measureText(tag).width + 16;
+      c.fillStyle = v.unit.side === 'enemy' ? '#7c3aed' : '#b45309';
+      rr(c, vx - tw / 2, vy + 30, tw, 22, 11); c.fill();
+      c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.stroke();
+      text(c, tag, vx, vy + 42, 13, '#ffffff', 'bold', 'center');
+    }
+    c.lineCap = 'butt';
+    return;
+  }
   const [tx, ty] = at(spot.hov);
   const link = (u, label, color, lift, dx = 0, dy = 0) => {
     const [ax, ay] = at(u);
@@ -427,6 +509,9 @@ export function drawGame(c, state, t = 0) {
     c.stroke(); c.lineCap = 'butt';
     for (const p of state.attackTiles) {
       const foe = state.units.find(u => u.hp > 0 && u.side === 'enemy' && u.x === p.x && u.y === p.y);
+      if (crystalAt(state, p.x, p.y)) { c.strokeStyle = '#7c3aed'; c.lineWidth = 3.5; c.beginPath();
+        c.arc(BX + p.x * TILE + 32, BY + p.y * TILE + 32, 28, 0, 7); c.stroke();
+        text(c, '◆', BX + p.x * TILE + 55, BY + p.y * TILE + 44, 17, '#7c3aed', 'bold', 'center'); }
       if (foe) { c.strokeStyle = '#e63946'; c.lineWidth = 3; c.beginPath();
         c.arc(BX + p.x * TILE + 32, BY + p.y * TILE + 32, 27, 0, 7); c.stroke();
         text(c, '✕', BX + p.x * TILE + 55, BY + p.y * TILE + 13, 16, '#e63946', 'bold', 'center'); }
@@ -450,7 +535,7 @@ export function drawGame(c, state, t = 0) {
     text(c, f.text, BX + f.x * TILE + 32, BY + f.y * TILE - 10, 21, f.color, 'bold', 'center');
   }
   // Legend under board
-  text(c, '● move   red = attack range   ◆ danger   ⚠ geyser cross   ⚙ lever+F = flood   ▲ high   🌿 cover   badges = intent', 24, 730, 13, '#5b4a2a', 'bold');
+  text(c, '● move   red = attack range   ◆ crystal = shatter chain   ⚠ geyser   ⚙ lever+F flood   ▲ high   🌿 cover   badges = intent', 24, 730, 13, '#5b4a2a', 'bold');
   text(c, state.log[state.log.length - 1] || '', 24, 758, 15, '#17301f', 'bold');
   text(c, state.log[state.log.length - 2] || '', 24, 782, 13, '#7a6a4a', 'normal');
   drawSidePanel(c, state);
@@ -473,7 +558,26 @@ function drawSidePanel(c, state) {
   // Forecast / hover card
   const hov = state.hoverUnit, sel = state.selected;
   c.fillStyle = '#17301f'; rr(c, 824, 266, 416, 128, 12); c.fill();
-  if (sel && hov && hov.side === 'enemy') {
+  if (sel && state.hoverCrystal && state.attackTiles?.some(p => p.x === state.hoverCrystal.x && p.y === state.hoverCrystal.y)) {
+    const cf = crystalForecast(state, state.hoverCrystal);
+    text(c, `◆ RESONANCE  ${sel.name} → Salt Crystal`, 840, 288, 17, '#e9d5ff');
+    text(c, `Chain x${cf.chain.length} crystals · 100% shatter`, 840, 314, 20, '#ffffff');
+    const foeHits = cf.victims.filter(v => v.unit.side === 'enemy')
+      .map(v => `${v.unit.name.split(' ').filter(w=>!/^[0-9♛]$/.test(w)).pop()} -${v.dmg}${v.unit.hp - v.dmg <= 0 ? ' ☠' : ''}`).join(' · ');
+    text(c, foeHits ? 'Shards rake: ' + foeHits : 'No foe beside the chain — shards fly free', 840, 340, 14, '#e9d5ff');
+    const friendHits = cf.victims.filter(v => v.unit.side === 'hero')
+      .map(v => `${v.unit.name} -${v.dmg}`).join(' · ');
+    text(c, friendHits ? '⚠ Wardens caught: ' + friendHits : 'No warden in the shards — clean shot. Cracked salt = cover.',
+      840, 362, 13.5, friendHits ? '#fca5a5' : '#a7f3d0');
+    let chipX = 840;
+    for (const tag of ['◆ CHAIN x' + cf.chain.length, '7 / 5 SHARD DMG', 'IGNORES DEF']) {
+      c.font = 'bold 11px Verdana, sans-serif';
+      const w = c.measureText(tag).width + 16;
+      c.fillStyle = '#7c3aed'; rr(c, chipX, 370, w, 20, 10); c.fill();
+      text(c, tag, chipX + w / 2, 381, 11, '#ffffff', 'bold', 'center');
+      chipX += w + 8;
+    }
+  } else if (sel && hov && hov.side === 'enemy') {
     const f = forecast(state, sel, hov);
     text(c, `⚔ FORECAST  ${sel.name} → ${hov.name}`, 840, 288, 17, '#ffe8a3');
     text(c, `${f.hit}% hit · ${f.dmg} damage${f.lethal ? ' · ☠ LETHAL' : ''}`, 840, 314, 20, '#ffffff');
@@ -549,13 +653,15 @@ function drawHelp(c) {
     'Mira shoves foes into channels · Tavo shoots farther from high terraces.',
     'Sella surges water to push + Slow · Orin heals + shields · Paz drums an ally to act again.',
     'Stand beside a sluice lever ⚙ and press F: pans by channels flood, foes there take 4 + Slow.',
+    '◆ Salt crystals: strike one in red range — the crack resonates to crystals within 3, shards rake',
+    'foes beside them (7, then 5; wardens -3, ignores DEF). Shove a foe into a crystal to burst it.',
     'Campaign: XP and levels carry across 4 maps. The ♛ Matriarch telegraphs a ⚠ geyser cross — step off it!',
     'Undo (U) rewinds your last order. End Turn (E) starts the enemy phase.',
     'Maps: 1 Rout · 2 Defend the Gate · 3 Rescue Nia · 4 Boss. Debrief grades you S/A/B/C with an MVP.',
     'Keyboard: arrows move cursor, Enter select/confirm, Tab next hero, W wait, H help.',
     'Seeded daily map order; D cycles difficulty (enemy ATK/HP). Sound starts after first click.',
   ];
-  lines.forEach((l, i) => text(c, l, 640, 214 + i * 44, 17, '#ffffff', 'normal', 'center'));
+  lines.forEach((l, i) => text(c, l, 640, 202 + i * 36, 16, '#ffffff', 'normal', 'center'));
   text(c, 'Press H or click Help to close', 640, 640, 15, '#a7f3d0', 'bold', 'center');
 }
 // Victory/defeat debrief: letter grade, MVP, per-warden damage/kills/heals,
@@ -575,13 +681,13 @@ function drawDebrief(c, state) {
     text(c, 'GRADE', 410, 362, 13, '#7c2d12', 'bold', 'center');
   }
   text(c, `★ MVP — ${mvp.name} Lv${mvp.level || 1} (${mvp.role})`, win ? 700 : 640, 306, 21, '#ffe8a3', 'bold', 'center');
-  text(c, `${mvp.stats.dmg} damage · ${mvp.stats.kills} kills · ${mvp.stats.heals} healed · ${mvp.stats.chains} combo chains`,
+  text(c, `${mvp.stats.dmg} damage · ${mvp.stats.kills} kills · ${mvp.stats.heals} healed · ${mvp.stats.chains} combos · ◆ ${mvp.stats.crystals || 0} crystals`,
     win ? 700 : 640, 336, 14.5, '#ffffff', 'normal', 'center');
   state.units.filter(u => u.side === 'hero').forEach((h, i) => {
     const y = 386 + i * 34;
     c.save(); c.translate(392, y); c.scale(.5, .5); drawSilhouette(c, h, 0, 0); c.restore();
     text(c, `${h.name} Lv${h.level || 1}`, 424, y, 15, '#ffffff');
-    text(c, `⚔ ${h.stats.dmg} dmg · ☠ ${h.stats.kills} · ✚ ${h.stats.heals} heal · ⚡ ${h.stats.chains} combo · ${h.xp || 0} XP`,
+    text(c, `⚔ ${h.stats.dmg} · ☠ ${h.stats.kills} · ✚ ${h.stats.heals} · ⚡ ${h.stats.chains} · ◆ ${h.stats.crystals || 0} · ${h.xp || 0} XP`,
       560, y, 14, '#d9f99d');
   });
   const ups = state.levelUps?.length ? '⬆ Level-ups: ' + [...new Set(state.levelUps)].join(', ') + ' — kept next map'
